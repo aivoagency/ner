@@ -1,13 +1,21 @@
 """
 Persian speech-to-text from audio files (faster-whisper, language=fa).
 Supports independent model download with pause/resume + progress tracking.
+
+Download runs in a child process so pause can kill it immediately (HF Hub
+network I/O cannot be cancelled from a thread alone).
 """
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -16,9 +24,9 @@ _model_lock = threading.Lock()
 _progress_lock = threading.Lock()
 _download_lock = threading.Lock()
 _download_thread: Optional[threading.Thread] = None
+_download_proc: Optional[subprocess.Popen] = None
 _download_stop = threading.Event()
-_resume_after_pause = False
-_resume_model_size: Optional[str] = None
+_download_generation = 0
 
 # Default: large-v3-turbo — near large-v3 quality, faster / smaller download
 DEFAULT_MODEL_SIZE = 'large-v3-turbo'
@@ -62,9 +70,6 @@ def _set_progress(**kwargs) -> None:
             _progress['percent'] = round(min(100.0, downloaded * 100.0 / total), 1)
         elif _progress.get('phase') in ('done', 'ready'):
             _progress['percent'] = 100.0
-        else:
-            # keep previous percent if any
-            pass
 
 
 def _reset_progress(phase: str = 'idle', message: str = '') -> None:
@@ -95,7 +100,7 @@ def _cache_dir(model_size: str) -> Path:
 
 
 def _cache_downloaded_bytes(model_size: str) -> int:
-    """Sum completed blob bytes (ignore .incomplete)."""
+    """Sum completed blob bytes (include .incomplete partials)."""
     root = _cache_dir(model_size)
     blobs = root / 'blobs'
     if not blobs.is_dir():
@@ -104,12 +109,43 @@ def _cache_downloaded_bytes(model_size: str) -> int:
     for p in blobs.iterdir():
         if not p.is_file():
             continue
-        if p.name.endswith('.incomplete'):
-            # count partial progress too
+        try:
             total += p.stat().st_size
+        except OSError:
             continue
-        total += p.stat().st_size
     return total
+
+
+def _disk_free_bytes(path: Path) -> int:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        return int(shutil.disk_usage(str(path)).free)
+    except OSError:
+        try:
+            return int(shutil.disk_usage(str(path.parent)).free)
+        except OSError:
+            return 0
+
+
+def _disk_space_error(model_size: str) -> Optional[str]:
+    """Return a Persian error if free disk is too low for the remaining download."""
+    expected = int(MODEL_EXPECTED_BYTES.get(model_size) or 0)
+    if expected <= 0:
+        return None
+    cached = _cache_downloaded_bytes(model_size)
+    need = max(0, expected - cached)
+    # leave ~200MB headroom for OS / incomplete temp files
+    need_with_margin = need + 200 * 1024 * 1024
+    free = _disk_free_bytes(_cache_dir(model_size))
+    if free >= need_with_margin:
+        return None
+    free_gb = free / (1024 ** 3)
+    need_gb = need_with_margin / (1024 ** 3)
+    return (
+        f'فضای دیسک کافی نیست. حدود {need_gb:.1f} GB لازم است '
+        f'ولی فقط {free_gb:.1f} GB آزاد است. '
+        f'فضا آزاد کنید و دوباره «ادامه» یا «دانلود» را بزنید.'
+    )
 
 
 def _snapshot_path(model_size: str) -> Optional[Path]:
@@ -134,7 +170,6 @@ def is_model_ready(model_size: str = DEFAULT_MODEL_SIZE) -> bool:
         real = model_bin.resolve()
         if '.incomplete' in real.name:
             return False
-        # tiny model.bin is ~75MB; reject empty/tiny stubs
         if real.stat().st_size < 1_000_000:
             return False
         return True
@@ -147,10 +182,14 @@ def _thread_alive() -> bool:
     t = _download_thread
     if t is None or not t.is_alive():
         return False
-    # When called from the worker's finally/auto-resume, treat self as finished
     if t is threading.current_thread():
         return False
     return True
+
+
+def _proc_alive() -> bool:
+    p = _download_proc
+    return p is not None and p.poll() is None
 
 
 def get_model_status(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]:
@@ -167,40 +206,43 @@ def get_model_status(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]:
     if ready and phase not in ('downloading', 'paused', 'pausing', 'loading', 'transcribing'):
         phase = 'ready'
 
-    alive = _thread_alive()
+    alive = _thread_alive() or _proc_alive()
     stopping = alive and _download_stop.is_set()
     downloading = alive and not _download_stop.is_set()
 
-    if downloading:
+    if phase == 'error' and not downloading and not stopping:
+        pass  # keep error message
+    elif downloading:
         phase = 'downloading'
+        if not message or 'آماده‌سازی' in message or 'توقف' in message:
+            message = f'در حال دانلود مدل Whisper ({model_size})…'
     elif stopping:
-        # Worker still winding down after pause — not ready to resume yet
         phase = 'pausing'
-        if _resume_after_pause:
-            message = (
-                prog.get('message')
-                or 'در حال آماده‌سازی ادامه دانلود…'
-            )
-        else:
-            message = 'در حال توقف دانلود…'
+        message = 'در حال توقف دانلود…'
     elif phase in ('downloading', 'pausing') and _download_stop.is_set():
         phase = 'paused'
-        if not message or message in (
-            'در حال توقف دانلود…',
-            'در حال آماده‌سازی ادامه دانلود…',
-        ):
-            message = 'دانلود متوقف شد — می‌توانید ادامه دهید'
+        message = 'دانلود متوقف شد — می‌توانید ادامه دهید'
     elif phase == 'paused' and (
         not message
-        or message in ('در حال توقف دانلود…', 'در حال آماده‌سازی ادامه دانلود…')
+        or 'توقف' in message
+        or 'آماده‌سازی' in message
     ):
         message = 'دانلود متوقف شد — می‌توانید ادامه دهید'
 
+    downloaded = int(prog.get('downloaded') or 0)
+    if cached > downloaded:
+        downloaded = cached
+    if downloading or phase in ('paused', 'pausing', 'downloading'):
+        downloaded = max(downloaded, cached)
+
+    # Resume is allowed while pausing too — start_model_download kills the worker and restarts.
     can_resume = (
         (not ready)
         and (not downloading)
-        and (not stopping)
-        and (phase == 'paused' or cached > 0)
+        and (
+            phase in ('paused', 'pausing', 'error')
+            or cached > 0
+        )
     )
 
     return {
@@ -211,17 +253,20 @@ def get_model_status(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]:
         'expected_bytes': expected,
         'cached_bytes': int(cached or 0),
         'phase': phase,
-        'downloaded': int(prog.get('downloaded') or cached or 0),
+        'downloaded': int(downloaded or 0),
         'total': int(prog.get('total') or expected or 0),
         'percent': float(prog.get('percent') or 0),
         'message': message,
         'can_download': not ready and not downloading and not stopping,
         'can_pause': downloading,
-        'can_resume': can_resume,
+        'can_resume': can_resume or (
+            not ready and not downloading and not stopping and phase == 'error'
+        ),
+        'disk_free_bytes': _disk_free_bytes(_cache_dir(model_size)),
     }
 
 
-def _make_bytes_progress_tqdm():
+def _make_bytes_progress_tqdm(progress_path: Path, model_size: str, expected: int):
     from tqdm.auto import tqdm as std_tqdm
 
     class BytesProgressTqdm(std_tqdm):
@@ -233,77 +278,155 @@ def _make_bytes_progress_tqdm():
             self._progress_desc = kwargs.get('desc') or 'در حال دانلود مدل Whisper…'
             kwargs['disable'] = True
             super().__init__(*args, **kwargs)
-            self._sync()
+            self._write_progress()
 
-        def _check_pause(self):
-            if _download_stop.is_set():
-                raise DownloadPaused('دانلود متوقف شد')
-
-        def _sync(self):
-            if not getattr(self, '_is_bytes', False):
-                return
-            phase = 'paused' if _download_stop.is_set() else 'downloading'
-            _set_progress(
-                phase=phase,
-                downloaded=int(self.n or 0),
-                total=int(self.total or 0),
-                message=getattr(self, '_progress_desc', None)
-                or 'در حال دانلود مدل Whisper…',
-            )
+        def _write_progress(self):
+            cached = _cache_downloaded_bytes(model_size)
+            n = int(getattr(self, 'n', 0) or 0)
+            downloaded = max(cached, n)
+            total = expected or int(getattr(self, 'total', 0) or 0) or cached
+            payload = {
+                'phase': 'downloading',
+                'downloaded': downloaded,
+                'total': total,
+                'message': getattr(self, '_progress_desc', None)
+                or f'در حال دانلود مدل Whisper ({model_size})…',
+            }
+            try:
+                progress_path.write_text(
+                    json.dumps(payload, ensure_ascii=False),
+                    encoding='utf-8',
+                )
+            except OSError:
+                pass
 
         def update(self, n=1):
-            self._check_pause()
-            if self.disable:
-                try:
-                    amount = 1 if n is None else int(n)
-                except (TypeError, ValueError):
-                    amount = 0
-                self.n = int(self.n or 0) + amount
-                self._sync()
-                self._check_pause()
-                return True
-            out = super().update(n)
-            self._sync()
-            self._check_pause()
-            return out
+            try:
+                amount = 1 if n is None else int(n)
+            except (TypeError, ValueError):
+                amount = 0
+            self.n = int(self.n or 0) + amount
+            self._write_progress()
+            return True
 
         def refresh(self, nolock=False, lock_args=None):
-            out = super().refresh(nolock=nolock, lock_args=lock_args)
-            self._sync()
-            return out
+            self._write_progress()
+            return True
 
         def set_description(self, desc=None, refresh=True):
             if desc is not None:
                 self._progress_desc = desc
-            out = super().set_description(desc=desc, refresh=False)
             if refresh:
-                self._sync()
-            return out
+                self._write_progress()
+            return None
 
         def close(self):
-            if getattr(self, '_is_bytes', False) and not _download_stop.is_set():
-                done = self.total and self.n >= self.total
-                _set_progress(
-                    phase='downloading',
-                    downloaded=int(self.n or 0),
-                    total=int(self.total or 0),
-                    message='دانلود مدل کامل شد' if done else (
-                        getattr(self, '_progress_desc', None) or 'دانلود مدل'
-                    ),
-                )
-            return super().close()
+            self._write_progress()
+            return None
 
     return BytesProgressTqdm
 
 
-_BytesProgressTqdm = None
+def _subprocess_download(model_size: str, progress_path: str) -> int:
+    """Child-process entry: download model and write progress JSON."""
+    import faster_whisper.utils as fw_utils
+
+    path = Path(progress_path)
+    expected = int(MODEL_EXPECTED_BYTES.get(model_size) or 0)
+    cached = _cache_downloaded_bytes(model_size)
+    try:
+        path.write_text(
+            json.dumps({
+                'phase': 'downloading',
+                'downloaded': cached,
+                'total': expected or cached,
+                'message': f'در حال دانلود مدل Whisper ({model_size})…',
+            }, ensure_ascii=False),
+            encoding='utf-8',
+        )
+    except OSError:
+        pass
+
+    original_tqdm = fw_utils.disabled_tqdm
+    fw_utils.disabled_tqdm = _make_bytes_progress_tqdm(path, model_size, expected)
+    try:
+        fw_utils.download_model(model_size, local_files_only=False)
+        if is_model_ready(model_size):
+            size = _cache_downloaded_bytes(model_size)
+            path.write_text(
+                json.dumps({
+                    'phase': 'ready',
+                    'downloaded': size,
+                    'total': size or expected,
+                    'percent': 100.0,
+                    'message': f'مدل {model_size} آماده است',
+                }, ensure_ascii=False),
+                encoding='utf-8',
+            )
+            return 0
+        path.write_text(
+            json.dumps({
+                'phase': 'error',
+                'downloaded': _cache_downloaded_bytes(model_size),
+                'total': expected,
+                'message': 'دانلود ناقص بود؛ دوباره تلاش کنید',
+            }, ensure_ascii=False),
+            encoding='utf-8',
+        )
+        return 2
+    except Exception as exc:
+        msg = str(exc)
+        if 'No space' in msg or 'ENOSPC' in msg or 'errno 28' in msg.lower():
+            msg = (
+                'فضای دیسک پر شد. مقداری فضا آزاد کنید و دوباره ادامه دهید.'
+            )
+        try:
+            path.write_text(
+                json.dumps({
+                    'phase': 'error',
+                    'downloaded': _cache_downloaded_bytes(model_size),
+                    'total': expected,
+                    'message': f'خطا در دانلود: {msg}',
+                }, ensure_ascii=False),
+                encoding='utf-8',
+            )
+        except OSError:
+            pass
+        return 1
+    finally:
+        fw_utils.disabled_tqdm = original_tqdm
 
 
-def _progress_tqdm_class():
-    global _BytesProgressTqdm
-    if _BytesProgressTqdm is None:
-        _BytesProgressTqdm = _make_bytes_progress_tqdm()
-    return _BytesProgressTqdm
+def _kill_download_proc() -> None:
+    global _download_proc
+    p = _download_proc
+    if p is None:
+        return
+    try:
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                try:
+                    p.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
+    except OSError:
+        pass
+    _download_proc = None
+
+
+def _read_progress_file(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        raw = path.read_text(encoding='utf-8').strip()
+        if not raw:
+            return None
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError, TypeError):
+        return None
 
 
 def _mark_paused(model_size: str, expected: int) -> None:
@@ -316,23 +439,21 @@ def _mark_paused(model_size: str, expected: int) -> None:
     )
 
 
-def _maybe_auto_resume(model_size: str) -> None:
-    """If user clicked ادامه while pause was still finishing, restart download."""
-    global _resume_after_pause
-    with _download_lock:
-        if not _resume_after_pause:
-            return
-        _resume_after_pause = False
-        size = _resume_model_size or model_size
-
-    # Start outside the lock held above (start_model_download takes the lock itself)
-    start_model_download(size)
-
-
-def _run_download(model_size: str) -> None:
-    import faster_whisper.utils as fw_utils
+def _run_download(model_size: str, generation: int) -> None:
+    """Supervisor thread: spawn download subprocess and mirror its progress."""
+    global _download_proc, _download_generation
 
     expected = int(MODEL_EXPECTED_BYTES.get(model_size) or 0)
+    disk_err = _disk_space_error(model_size)
+    if disk_err:
+        _set_progress(
+            phase='error',
+            downloaded=_cache_downloaded_bytes(model_size),
+            total=expected,
+            message=disk_err,
+        )
+        return
+
     cached = _cache_downloaded_bytes(model_size)
     _set_progress(
         phase='downloading',
@@ -341,47 +462,142 @@ def _run_download(model_size: str) -> None:
         message=f'در حال دانلود مدل Whisper ({model_size})…',
     )
 
-    original_tqdm = fw_utils.disabled_tqdm
-    fw_utils.disabled_tqdm = _progress_tqdm_class()
+    progress_file = Path(tempfile.gettempdir()) / f'ner_whisper_dl_{os.getpid()}_{generation}.json'
+    try:
+        if progress_file.exists():
+            progress_file.unlink()
+    except OSError:
+        pass
+
     paused = False
     try:
-        fw_utils.download_model(model_size, local_files_only=False)
-        if _download_stop.is_set():
-            paused = True
-            _mark_paused(model_size, expected)
-            return
-        if is_model_ready(model_size):
-            size = _cache_downloaded_bytes(model_size)
-            _set_progress(
-                phase='ready',
-                downloaded=size,
-                total=size or expected,
-                percent=100.0,
-                message=f'مدل {model_size} آماده است',
-            )
-        else:
-            _set_progress(
-                phase='error',
-                message='دانلود ناقص بود؛ دوباره تلاش کنید',
-            )
-    except DownloadPaused:
-        paused = True
-        _mark_paused(model_size, expected)
+        cmd = [
+            sys.executable,
+            '-c',
+            (
+                'import sys; from audio_transcribe import _subprocess_download; '
+                'sys.exit(_subprocess_download(sys.argv[1], sys.argv[2]))'
+            ),
+            model_size,
+            str(progress_file),
+        ]
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(Path(__file__).resolve().parent),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        _download_proc = proc
+
+        while True:
+            if generation != _download_generation:
+                # Superseded by a newer start/resume — stop this supervisor
+                _kill_download_proc()
+                return
+
+            if _download_stop.is_set():
+                paused = True
+                _set_progress(
+                    phase='pausing',
+                    downloaded=_cache_downloaded_bytes(model_size),
+                    total=expected or cached,
+                    message='در حال توقف دانلود…',
+                )
+                _kill_download_proc()
+                _mark_paused(model_size, expected)
+                return
+
+            code = proc.poll()
+            data = _read_progress_file(progress_file)
+            cached_now = _cache_downloaded_bytes(model_size)
+            if data:
+                downloaded = max(int(data.get('downloaded') or 0), cached_now)
+                total = int(data.get('total') or expected or downloaded)
+                msg = data.get('message') or f'در حال دانلود مدل Whisper ({model_size})…'
+                phase = data.get('phase') or 'downloading'
+                if phase in ('ready', 'error'):
+                    _set_progress(
+                        phase=phase,
+                        downloaded=downloaded,
+                        total=total,
+                        message=msg,
+                    )
+                else:
+                    _set_progress(
+                        phase='downloading',
+                        downloaded=downloaded,
+                        total=total,
+                        message=msg,
+                    )
+            else:
+                _set_progress(
+                    phase='downloading',
+                    downloaded=cached_now,
+                    total=expected or cached_now,
+                    message=f'در حال دانلود مدل Whisper ({model_size})…',
+                )
+
+            if code is not None:
+                # Drain stderr for disk / network errors
+                err_text = ''
+                try:
+                    if proc.stderr:
+                        err_text = (proc.stderr.read() or b'').decode('utf-8', errors='replace')
+                except OSError:
+                    pass
+
+                data = _read_progress_file(progress_file) or {}
+                if code == 0 or is_model_ready(model_size):
+                    size = _cache_downloaded_bytes(model_size)
+                    _set_progress(
+                        phase='ready',
+                        downloaded=size,
+                        total=size or expected,
+                        percent=100.0,
+                        message=data.get('message') or f'مدل {model_size} آماده است',
+                    )
+                elif _download_stop.is_set():
+                    paused = True
+                    _mark_paused(model_size, expected)
+                else:
+                    msg = data.get('message') or ''
+                    if not msg and err_text:
+                        # Prefer last warning/error line
+                        lines = [ln.strip() for ln in err_text.splitlines() if ln.strip()]
+                        msg = lines[-1] if lines else ''
+                    if not msg:
+                        msg = 'دانلود ناموفق بود؛ دوباره تلاش کنید'
+                    if 'Not enough free disk space' in err_text or 'No space' in err_text:
+                        msg = _disk_space_error(model_size) or (
+                            'فضای دیسک کافی نیست. فضا آزاد کنید و دوباره تلاش کنید.'
+                        )
+                    _set_progress(
+                        phase='error',
+                        downloaded=_cache_downloaded_bytes(model_size),
+                        total=expected,
+                        message=msg,
+                    )
+                return
+
+            time.sleep(0.35)
     except Exception as exc:
-        if _download_stop.is_set():
-            paused = True
+        if _download_stop.is_set() or paused:
             _mark_paused(model_size, expected)
         else:
             _set_progress(phase='error', message=f'خطا در دانلود: {exc}')
     finally:
-        fw_utils.disabled_tqdm = original_tqdm
-        if paused:
-            _maybe_auto_resume(model_size)
+        if generation == _download_generation:
+            _download_proc = None
+        try:
+            if progress_file.exists():
+                progress_file.unlink()
+        except OSError:
+            pass
 
 
 def start_model_download(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]:
-    """Start (or resume) model download in a background thread."""
-    global _download_thread, _resume_after_pause, _resume_model_size
+    """Start (or resume) model download in a background supervisor + child process."""
+    global _download_thread, _download_generation
 
     if is_model_ready(model_size):
         size = _cache_downloaded_bytes(model_size)
@@ -394,27 +610,32 @@ def start_model_download(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]
         )
         return get_model_status(model_size)
 
+    disk_err = _disk_space_error(model_size)
+    if disk_err:
+        expected = int(MODEL_EXPECTED_BYTES.get(model_size) or 0)
+        _set_progress(
+            phase='error',
+            downloaded=_cache_downloaded_bytes(model_size),
+            total=expected,
+            message=disk_err,
+        )
+        return get_model_status(model_size)
+
     with _download_lock:
-        # Active download already running
-        if _thread_alive() and not _download_stop.is_set():
+        # Active download already running (not pausing)
+        if (_thread_alive() or _proc_alive()) and not _download_stop.is_set():
             return get_model_status(model_size)
 
-        # Pause still finishing — queue resume so worker restarts when done
-        if _thread_alive() and _download_stop.is_set():
-            _resume_after_pause = True
-            _resume_model_size = model_size
-            expected = int(MODEL_EXPECTED_BYTES.get(model_size) or 0)
-            cached = _cache_downloaded_bytes(model_size)
-            _set_progress(
-                phase='pausing',
-                downloaded=cached,
-                total=expected or cached,
-                message='در حال آماده‌سازی ادامه دانلود…',
-            )
-            return get_model_status(model_size)
+        # Pause in progress or stale worker — kill and restart immediately
+        if _thread_alive() or _proc_alive():
+            _download_stop.set()
+            _kill_download_proc()
+            # Bump generation so old supervisor exits without fighting us
+            _download_generation += 1
 
-        _resume_after_pause = False
         _download_stop.clear()
+        _download_generation += 1
+        generation = _download_generation
         expected = int(MODEL_EXPECTED_BYTES.get(model_size) or 0)
         cached = _cache_downloaded_bytes(model_size)
         _set_progress(
@@ -425,7 +646,7 @@ def start_model_download(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]
         )
 
         def target():
-            _run_download(model_size)
+            _run_download(model_size, generation)
 
         _download_thread = threading.Thread(
             target=target,
@@ -438,13 +659,8 @@ def start_model_download(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]
 
 
 def pause_model_download() -> Dict[str, Any]:
-    """Request pause; in-flight HF download aborts and can be resumed later."""
-    global _resume_after_pause
-
-    with _download_lock:
-        _resume_after_pause = False
-
-    if not _thread_alive():
+    """Request pause; kills the download child process so resume is not blocked."""
+    if not _thread_alive() and not _proc_alive():
         cached = _cache_downloaded_bytes(DEFAULT_MODEL_SIZE)
         expected = int(MODEL_EXPECTED_BYTES.get(DEFAULT_MODEL_SIZE) or 0)
         _download_stop.set()
@@ -457,6 +673,7 @@ def pause_model_download() -> Dict[str, Any]:
         return get_model_status(DEFAULT_MODEL_SIZE)
 
     _download_stop.set()
+    _kill_download_proc()
     cached = _cache_downloaded_bytes(DEFAULT_MODEL_SIZE)
     expected = int(MODEL_EXPECTED_BYTES.get(DEFAULT_MODEL_SIZE) or 0)
     _set_progress(
@@ -465,11 +682,19 @@ def pause_model_download() -> Dict[str, Any]:
         total=expected or cached,
         message='در حال توقف دانلود…',
     )
+    # Give supervisor a moment; if still alive, force paused state for UI
+    t = _download_thread
+    if t is not None and t.is_alive():
+        t.join(timeout=2.5)
+    if not is_model_ready(DEFAULT_MODEL_SIZE):
+        prog = get_download_progress()
+        if prog.get('phase') in ('pausing', 'downloading'):
+            _mark_paused(DEFAULT_MODEL_SIZE, expected)
     return get_model_status(DEFAULT_MODEL_SIZE)
 
 
 def resume_model_download(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]:
-    """Resume after pause (queues restart if pause is still finishing)."""
+    """Resume after pause (always starts a fresh child; HF cache resumes incomplete files)."""
     return start_model_download(model_size)
 
 

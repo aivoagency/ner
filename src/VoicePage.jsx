@@ -49,6 +49,7 @@ export default function VoicePage() {
       data.phase === 'downloading' ||
       data.phase === 'paused' ||
       data.phase === 'pausing' ||
+      data.phase === 'error' ||
       (!data.ready && (data.downloaded > 0 || data.cached_bytes > 0))
     ) {
       setProgress({
@@ -118,7 +119,7 @@ export default function VoicePage() {
       startPolling()
       return () => stopPolling()
     }
-    if (model?.ready) stopPolling()
+    if (model?.ready || model?.phase === 'error') stopPolling()
     return undefined
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model?.phase, model?.ready])
@@ -228,17 +229,21 @@ export default function VoicePage() {
   const isDownloading = model?.phase === 'downloading' || progress?.phase === 'downloading'
   const isPausing = model?.phase === 'pausing' || progress?.phase === 'pausing'
   const isPaused = model?.phase === 'paused' || progress?.phase === 'paused'
+  const isDlError = model?.phase === 'error' || progress?.phase === 'error'
   const showDlBar =
     isDownloading ||
     isPausing ||
     isPaused ||
+    isDlError ||
     (!model?.ready && (progress?.downloaded > 0 || model?.cached_bytes > 0))
   const dlDownloaded = progress?.downloaded || model?.cached_bytes || 0
   const dlTotal = progress?.total || model?.expected_bytes || 0
   const percent = dlTotal > 0 ? Math.min(100, ((progress?.percent) || (dlDownloaded * 100) / dlTotal)) : 0
   const canDownload = model?.can_download ?? (!model?.ready && !isDownloading && !isPausing)
   const canPause = model?.can_pause ?? isDownloading
-  const canResume = model?.can_resume ?? (!model?.ready && !isDownloading && !isPausing && (isPaused || dlDownloaded > 0))
+  const canResume = model?.can_resume ?? (
+    !model?.ready && !isDownloading && !isPausing && (isPaused || isDlError || dlDownloaded > 0)
+  )
 
   return (
     <div className="shell voice-shell">
@@ -303,22 +308,24 @@ export default function VoicePage() {
                   <button
                     type="button"
                     className="pdf-btn"
-                    disabled={modelBusy || (!canResume && !isPausing) || model?.ready || isDownloading}
+                    disabled={modelBusy || !(canResume || isPausing) || model?.ready || isDownloading}
                     onClick={() => modelAction('/api/transcribe/model/resume')}
                   >
                     ادامه
                   </button>
                 </div>
 
-                {(showDlBar || isDownloading || isPaused || isPausing) && (
+                {(showDlBar || isDownloading || isPaused || isPausing || isDlError) && (
                   <div className="dl-progress" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-                    <p className="sk-label">
+                    <p className={`sk-label${isDlError ? ' faq-error' : ''}`}>
                       {progress?.message || model?.message || (
                         isPausing
                           ? 'در حال توقف دانلود…'
                           : isPaused
                             ? 'دانلود متوقف شده'
-                            : 'در حال دانلود…'
+                            : isDlError
+                              ? 'خطا در دانلود'
+                              : 'در حال دانلود…'
                       )}
                     </p>
                     <div className="dl-progress-bar">
