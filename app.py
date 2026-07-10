@@ -426,7 +426,137 @@ def upload_image():
     })
 
 
+@app.route('/api/transcribe/progress', methods=['GET'])
+def transcribe_progress():
+    """Live Whisper model download / transcription progress for the voice page."""
+    from audio_transcribe import get_download_progress, get_model_status
+
+    p = get_download_progress()
+    status = get_model_status()
+    return jsonify({
+        'success': True,
+        'phase': status.get('phase') or p.get('phase') or 'idle',
+        'downloaded': int(status.get('downloaded') or p.get('downloaded') or 0),
+        'total': int(status.get('total') or p.get('total') or 0),
+        'percent': float(status.get('percent') or p.get('percent') or 0),
+        'message': status.get('message') or p.get('message') or '',
+        'model': status,
+    })
+
+
+@app.route('/api/transcribe/model', methods=['GET'])
+def transcribe_model_status():
+    """Whisper model name, size, and download readiness."""
+    from audio_transcribe import get_model_status
+
+    return jsonify({'success': True, **get_model_status()})
+
+
+@app.route('/api/transcribe/model/download', methods=['POST'])
+def transcribe_model_download():
+    from audio_transcribe import start_model_download
+
+    status = start_model_download()
+    return jsonify({'success': True, **status})
+
+
+@app.route('/api/transcribe/model/pause', methods=['POST'])
+def transcribe_model_pause():
+    from audio_transcribe import pause_model_download
+
+    status = pause_model_download()
+    return jsonify({'success': True, **status})
+
+
+@app.route('/api/transcribe/model/resume', methods=['POST'])
+def transcribe_model_resume():
+    from audio_transcribe import resume_model_download
+
+    status = resume_model_download()
+    return jsonify({'success': True, **status})
+
+
+@app.route('/api/transcribe', methods=['POST'])
+def transcribe_audio():
+    """
+    Upload an audio file and convert speech to Persian text (UTF-8).
+    Optional save=1 stores the transcript as an FAQ value.
+    """
+    from audio_transcribe import transcribe_audio as do_transcribe
+
+    if 'file' not in request.files:
+        return jsonify({'success': False, 'message': 'فایل صوتی ارسال نشده'}), 400
+
+    f = request.files['file']
+    if not f or not f.filename:
+        return jsonify({'success': False, 'message': 'نام فایل نامعتبر است'}), 400
+
+    filename = f.filename
+    lower = filename.lower()
+    allowed = ('.wav', '.wave', '.mp3', '.m4a', '.ogg', '.flac', '.webm', '.mp4', '.aac', '.wma')
+    if not lower.endswith(allowed):
+        return jsonify({
+            'success': False,
+            'message': 'فرمت صوتی مجاز: wav, mp3, m4a, ogg, flac, webm',
+        }), 400
+
+    data = f.read()
+    if not data:
+        return jsonify({'success': False, 'message': 'فایل خالی است'}), 400
+
+    if len(data) > 40 * 1024 * 1024:
+        return jsonify({'success': False, 'message': 'حجم فایل بیش از ۴۰ مگابایت است'}), 400
+
+    try:
+        from audio_transcribe import DEFAULT_MODEL_SIZE
+        result = do_transcribe(data, filename=filename, model_size=DEFAULT_MODEL_SIZE)
+    except RuntimeError as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'خطا در تبدیل صوت به متن: {e}'}), 400
+
+    text = (result.get('text') or '').strip()
+    if not text:
+        return jsonify({
+            'success': False,
+            'message': 'متنی از فایل صوتی استخراج نشد',
+            'text': '',
+            'duration': result.get('duration'),
+        }), 400
+
+    title = (request.form.get('title') or '').strip()
+    category = (request.form.get('category') or 'عمومی').strip() or 'عمومی'
+    save_flag = (request.form.get('save') or '').strip().lower() in ('1', 'true', 'yes')
+
+    saved = None
+    if save_flag:
+        if not title:
+            title = filename.rsplit('.', 1)[0].strip() or 'صوت'
+        saved = ner.add_faq(title, text, category)
+        if not saved.get('success'):
+            return jsonify({
+                'success': False,
+                'message': saved.get('message') or 'ذخیره FAQ ناموفق بود',
+                'text': text,
+                'duration': result.get('duration'),
+            }), 400
+
+    return jsonify({
+        'success': True,
+        'text': text,
+        'language': result.get('language') or 'fa',
+        'duration': result.get('duration'),
+        'segments': result.get('segments') or [],
+        'filename': filename,
+        'saved': bool(saved and saved.get('success')),
+        'faq': saved if saved and saved.get('success') else None,
+    })
+
+
 if __name__ == '__main__':
-    print("\nPython NER API — PDF + Word + Image OCR + Excel backup")
+    print("\nPython NER API — PDF + Word + Image OCR + Voice + Excel backup")
     print("http://localhost:5002/\n")
-    app.run(debug=True, port=5002, use_reloader=False)
+    # threaded=True so /api/transcribe/progress can be polled during download
+    app.run(debug=True, port=5002, use_reloader=False, threaded=True)

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { HighlightedAnswer } from './highlight.jsx'
 import { formatJalali } from './jalali.js'
 
@@ -794,6 +795,12 @@ export default function App() {
             </button>
           )}
           <h1>دستیار دانش</h1>
+          <nav className="page-nav">
+            <span className="nav-link active">گفتگو</span>
+            <Link className="nav-link" to="/voice">
+              صوت به متن
+            </Link>
+          </nav>
         </header>
 
         <div className="messages" ref={messagesEl}>
