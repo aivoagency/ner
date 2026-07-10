@@ -1,0 +1,25 @@
+# dependencies
+node_modules/
+
+# build
+dist/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# local db wal
+*.db-wal
+*.db-shm
+
+# OCR temp
+ocr_tmp/
+
+# misc
+.DS_Store
+.env
+.env.*
+.vercel
+.next/
