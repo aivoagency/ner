@@ -161,6 +161,9 @@ export default function BackgroundRemovePage() {
             <Link className="nav-link" to="/cv-rate">
               امتیاز CV
             </Link>
+            <Link className="nav-link" to="/sales-predict">
+              پیش‌بینی فروش
+            </Link>
             <span className="nav-link active">حذف پس‌زمینه</span>
           </nav>
         </header>

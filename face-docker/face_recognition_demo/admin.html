@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Face Recognition - Admin Panel</title>
+  <style>
+    /* === تنظیمات پایه و CSS خالص === */
+    :root {
+      --bg-color: #f3f4f6;
+      --card-bg: #ffffff;
+      --text-main: #1f2937;
+      --text-muted: #6b7280;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --danger: #ef4444;
+      --danger-hover: #dc2828;
+      --border: #e5e7eb;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      line-height: 1.5;
+    }
+
+    /* === هدر === */
+    header {
+      background: var(--card-bg);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+      padding: 1rem 2rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 2rem;
+    }
+
+    header h1 {
+      font-size: 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .btn-back {
+      background: #1f2937;
+      color: white;
+      text-decoration: none;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-weight: 500;
+      transition: 0.2s;
+    }
+
+    .btn-back:hover {
+      background: #111827;
+    }
+
+    /* === ساختار گرید و کارت‌ها === */
+    main {
+      max-w: 1200px;
+      margin: 0 auto;
+      padding: 0 2rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 1.5rem;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border-radius: 8px;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .card-header {
+      background: #f9fafb;
+      padding: 1rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .card-header h3 {
+      font-size: 1.1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .card-actions {
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    .btn-icon {
+      background: none;
+      border: none;
+      cursor: pointer;
+      border-radius: 4px;
+      padding: 0.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: 0.2s;
+      color: var(--text-muted);
+    }
+
+    .btn-icon:hover {
+      background: #e5e7eb;
+    }
+
+    .btn-icon.edit:hover {
+      color: var(--primary);
+    }
+
+    .btn-icon.delete:hover {
+      color: var(--danger);
+    }
+
+    .card-body {
+      padding: 1rem;
+    }
+
+    .images-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.5rem;
+      max-height: 200px;
+      overflow-y: auto;
+      margin-bottom: 1rem;
+    }
+
+    .img-wrapper {
+      position: relative;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      aspect-ratio: 1;
+    }
+
+    .img-wrapper img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .btn-delete-img {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      background: var(--danger);
+      color: white;
+      border: none;
+      border-radius: 50%;
+      width: 24px;
+      height: 24px;
+      cursor: pointer;
+      opacity: 0;
+      transition: 0.2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .img-wrapper:hover .btn-delete-img {
+      opacity: 1;
+    }
+
+    .upload-section {
+      border-top: 1px solid var(--border);
+      padding-top: 1rem;
+    }
+
+    .file-input {
+      width: 100%;
+      margin-bottom: 0.5rem;
+      font-size: 0.875rem;
+    }
+
+    .btn-primary {
+      width: 100%;
+      background: var(--primary);
+      color: white;
+      border: none;
+      padding: 0.5rem;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      transition: 0.2s;
+    }
+
+    .btn-primary:hover {
+      background: var(--primary-hover);
+    }
+
+    /* === لودینگ === */
+    .loader-container {
+      display: flex;
+      justify-content: center;
+      padding: 3rem;
+    }
+
+    .loader {
+      border: 4px solid var(--border);
+      border-top: 4px solid var(--primary);
+      border-radius: 50%;
+      width: 40px;
+      height: 40px;
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      0% {
+        transform: rotate(0deg);
+      }
+
+      100% {
+        transform: rotate(360deg);
+      }
+    }
+
+    /* === پاپ‌آپ اختصاصی (Custom Modal) === */
+    .modal-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      opacity: 0;
+      pointer-events: none;
+      transition: 0.2s;
+    }
+
+    .modal-overlay.active {
+      opacity: 1;
+      pointer-events: all;
+    }
+
+    .modal-box {
+      background: var(--card-bg);
+      width: 90%;
+      max-width: 400px;
+      border-radius: 8px;
+      padding: 1.5rem;
+      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
+      transform: translateY(-20px);
+      transition: 0.2s;
+    }
+
+    .modal-overlay.active .modal-box {
+      transform: translateY(0);
+    }
+
+    .modal-title {
+      font-size: 1.25rem;
+      font-weight: bold;
+      margin-bottom: 0.5rem;
+    }
+
+    .modal-desc {
+      color: var(--text-muted);
+      margin-bottom: 1.5rem;
+      font-size: 0.9rem;
+      line-height: 1.4;
+    }
+
+    .modal-input {
+      width: 100%;
+      padding: 0.5rem;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      margin-bottom: 1rem;
+      display: none;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.5rem;
+    }
+
+    .btn-cancel {
+      background: #e5e7eb;
+      color: var(--text-main);
+      border: none;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .btn-confirm {
+      background: var(--primary);
+      color: white;
+      border: none;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .btn-confirm.danger {
+      background: var(--danger);
+    }
+
+    /* === آیکون‌های SVG === */
+    svg {
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- Header -->
+  <header>
+    <h1>
+      <svg viewBox="0 0 24 24">
+        <path
+          d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+      </svg>
+      User Management
+    </h1>
+    <a href="/" class="btn-back">
+      <svg viewBox="0 0 24 24">
+        <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
+      </svg>
+      Back to Main
+    </a>
+  </header>
+
+  <!-- Main Content -->
+  <main>
+    <div id="loading" class="loader-container">
+      <div class="loader"></div>
+    </div>
+
+    <div id="usersGrid" class="grid hidden"></div>
+
+    <div id="noUsers" class="hidden" style="text-align: center; padding: 4rem;">
+      <svg viewBox="0 0 24 24" style="width: 64px; height: 64px; color: #9ca3af; margin: 0 auto;">
+        <path
+          d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z" />
+      </svg>
+      <h2 style="color: var(--text-muted); margin-top: 1rem;">No users found in database.</h2>
+    </div>
+  </main>
+
+  <!-- Custom Modal Structure -->
+  <div id="customModal" class="modal-overlay">
+    <div class="modal-box">
+      <div id="modalTitle" class="modal-title">Title</div>
+      <div id="modalDesc" class="modal-desc">Description</div>
+      <input type="text" id="modalInput" class="modal-input" autocomplete="off">
+      <div class="modal-actions">
+        <button id="modalBtnCancel" class="btn-cancel">Cancel</button>
+        <button id="modalBtnConfirm" class="btn-confirm">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Token must match EXTERNAL_CLIENT_API_KEY from backend for uploads
+    const API_KEY = "R8BvbKpxBSPB_LfySw9UIxfG0s2t95chisthisevensecure";
+
+    // SVGs as strings for reuse
+    const svgUser = `<svg viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>`;
+    const svgEdit = `<svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`;
+    const svgTrash = `<svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>`;
+    const svgUpload = `<svg viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/></svg>`;
+    const svgClose = `<svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`;
+
+    document.addEventListener('DOMContentLoaded', fetchUsers);
+
+    async function fetchUsers() {
+      showLoading(true);
+      try {
+        const response = await fetch('/api/admin/users');
+        const data = await response.json();
+        renderUsers(data.users);
+      } catch (error) {
+        showModal('Error', 'Failed to fetch users from server.', 'alert');
+      }
+      showLoading(false);
+    }
+
+    function renderUsers(users) {
+      const grid = document.getElementById('usersGrid');
+      const noUsers = document.getElementById('noUsers');
+      grid.innerHTML = '';
+
+      if (users.length === 0) {
+        grid.classList.add('hidden');
+        noUsers.classList.remove('hidden');
+        return;
+      }
+
+      grid.classList.remove('hidden');
+      noUsers.classList.add('hidden');
+
+      users.forEach(user => {
+        const card = document.createElement('div');
+        card.className = 'card';
+
+        let imagesHtml = '';
+        if (user.images.length > 0) {
+          imagesHtml = user.images.map(img => `
+                        <div class="img-wrapper">
+                            <img src="/faces_static/${user.uid}/${img}" alt="Face">
+                            <button onclick="deleteImage('${user.uid}', '${img}')" class="btn-delete-img" title="Delete Image">
+                                ${svgClose}
+                            </button>
+                        </div>
+                    `).join('');
+        } else {
+          imagesHtml = `<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); font-size: 0.9rem; padding: 1rem 0;">No images</div>`;
+        }
+
+        card.innerHTML = `
+                    <div class="card-header">
+                        <h3 title="${user.uid}">${svgUser} ${user.uid}</h3>
+                        <div class="card-actions">
+                            <button onclick="renameUser('${user.uid}')" class="btn-icon edit" title="Change UID">${svgEdit}</button>
+                            <button onclick="deleteUser('${user.uid}')" class="btn-icon delete" title="Delete User">${svgTrash}</button>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="images-grid">${imagesHtml}</div>
+                        <div class="upload-section">
+                            <input type="file" accept="image/*" id="file-${user.uid}" class="file-input">
+                            <button onclick="uploadImage('${user.uid}')" class="btn-primary">
+                                ${svgUpload} Upload & Process
+                            </button>
+                        </div>
+                    </div>
+                `;
+        grid.appendChild(card);
+      });
+    }
+
+    // --- Custom Modal Logic ---
+    function showModal(title, desc, type, callback = null, inputValue = '') {
+      const modal = document.getElementById('customModal');
+      document.getElementById('modalTitle').innerText = title;
+      document.getElementById('modalDesc').innerText = desc;
+
+      const inputBlock = document.getElementById('modalInput');
+      const btnConfirm = document.getElementById('modalBtnConfirm');
+      const btnCancel = document.getElementById('modalBtnCancel');
+
+      inputBlock.style.display = type === 'prompt' ? 'block' : 'none';
+      if (type === 'prompt') inputBlock.value = inputValue;
+
+      btnCancel.style.display = type === 'alert' ? 'none' : 'block';
+
+      if (type === 'danger') {
+        btnConfirm.className = 'btn-confirm danger';
+        btnConfirm.innerText = 'Delete';
+      } else {
+        btnConfirm.className = 'btn-confirm';
+        btnConfirm.innerText = 'OK';
+      }
+
+      modal.classList.add('active');
+
+      // Reset event listeners
+      btnConfirm.onclick = () => {
+        modal.classList.remove('active');
+        if (callback) {
+          if (type === 'prompt') callback(inputBlock.value);
+          else callback(true);
+        }
+      };
+
+      btnCancel.onclick = () => {
+        modal.classList.remove('active');
+        if (callback) callback(false);
+      };
+    }
+
+    // --- API Actions ---
+    function deleteImage(uid, filename) {
+      showModal('Are you sure?', 'Deleting this image will recalculate user encodings.', 'danger', async (confirmed) => {
+        if (!confirmed) return;
+        showLoading(true);
+        try {
+          const res = await fetch(`/api/admin/users/${uid}/images/${filename}`, { method: 'DELETE' });
+          if (res.ok) fetchUsers();
+          else {
+            const err = await res.json();
+            showModal('Error', err.detail || 'Failed to delete.', 'alert');
+            showLoading(false);
+          }
+        } catch (e) {
+          showModal('Error', 'Network error.', 'alert');
+          showLoading(false);
+        }
+      });
+    }
+
+    function deleteUser(uid) {
+      showModal('Delete Entire User?', `This will permanently delete ${uid}, all their images, and database records.`, 'danger', async (confirmed) => {
+        if (!confirmed) return;
+        showLoading(true);
+        try {
+          const res = await fetch(`/api/admin/users/${uid}`, { method: 'DELETE' });
+          if (res.ok) fetchUsers();
+          else {
+            showModal('Error', 'Failed to delete user.', 'alert');
+            showLoading(false);
+          }
+        } catch (e) {
+          showModal('Error', 'Network error.', 'alert');
+          showLoading(false);
+        }
+      });
+    }
+
+    function renameUser(oldUid) {
+      showModal('Change UID', 'Enter new User ID:', 'prompt', async (newUid) => {
+        if (!newUid || newUid.trim() === '' || newUid === oldUid) return;
+
+        showLoading(true);
+        try {
+          const res = await fetch(`/api/admin/users/${oldUid}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ new_uid: newUid.trim() })
+          });
+          if (res.ok) fetchUsers();
+          else {
+            const err = await res.json();
+            showModal('Error', err.detail || 'Failed to rename.', 'alert');
+            showLoading(false);
+          }
+        } catch (e) {
+          showModal('Error', 'Network error.', 'alert');
+          showLoading(false);
+        }
+      }, oldUid);
+    }
+
+    async function uploadImage(uid) {
+      const fileInput = document.getElementById(`file-${uid}`);
+      if (fileInput.files.length === 0) {
+        showModal('Oops!', 'Please select an image file first.', 'alert');
+        return;
+      }
+
+      const file = fileInput.files[0];
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('uid', uid);
+
+      showLoading(true);
+      try {
+        const res = await fetch('/api/register-user', {
+          method: 'POST',
+          headers: { 'Authorization': API_KEY },
+          body: formData
+        });
+
+        const data = await res.json();
+
+        if (res.ok) {
+          fileInput.value = ''; // clear input
+          fetchUsers();
+        } else {
+          showModal('Error', data.detail || 'Could not process face.', 'alert');
+          showLoading(false);
+        }
+      } catch (e) {
+        showModal('Error', 'Network error during upload.', 'alert');
+        showLoading(false);
+      }
+    }
+
+    function showLoading(show) {
+      document.getElementById('loading').style.display = show ? 'flex' : 'none';
+      if (show) {
+        document.getElementById('usersGrid').classList.add('hidden');
+        document.getElementById('noUsers').classList.add('hidden');
+      }
+    }
+  </script>
+</body>
+
+</html>

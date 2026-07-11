@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  face_app:
+
+    build: .
+    container_name: face_recognition_app
+    restart: unless-stopped
+    ports:
+      - "8000:8000" 
+
+    volumes:
+      
+      - ./faces.db:/app/faces.db
+      - ./faces:/app/faces
+      - ./dump:/app/dump
+      - ./invalid:/app/invalid
+      - ./server.log:/app/server.log
+
+

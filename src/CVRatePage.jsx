@@ -71,6 +71,12 @@ export default function CVRatePage() {
             <Link className="nav-link" to="/remove-bg">
               حذف پس‌زمینه
             </Link>
+            <Link className="nav-link" to="/cv-rate">
+              امتیاز CV
+            </Link>
+            <Link className="nav-link" to="/sales-predict">
+              پیش‌بینی فروش
+            </Link>
             <span className="nav-link active">امتیاز CV</span>
           </nav>
         </header>

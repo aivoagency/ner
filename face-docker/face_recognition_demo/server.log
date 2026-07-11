@@ -1,0 +1,100 @@
+2026-03-26 19:31:43,612 | INFO | Starting Face Recognition Server...
+2026-03-26 19:31:44,155 | INFO | Starting up and loading resources...
+2026-03-26 19:31:44,180 | INFO | DB | initialized | path:faces.db
+2026-03-26 19:31:44,181 | INFO | DB | loaded 9 users | path:faces.db
+2026-03-26 19:31:46,976 | INFO | HTTP Request: GET https://admin.wijivox.com/fields/user_information "HTTP/1.1 200 OK"
+2026-03-26 19:31:46,988 | INFO | Schema mapping loaded successfully.
+2026-03-26 19:32:36,506 | INFO | HTTP Request: GET https://admin.wijivox.com/items/user_information?filter%5Buserid%5D%5B_eq%5D=ae9ab0f5-49d2-4032-bb38-4d1980a1db9b "HTTP/1.1 200 OK"
+2026-03-26 19:32:36,619 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-03-26 19:32:36,622 | INFO | API SUCCESS | Reported detected face for user ID: 13849
+2026-03-26 19:32:43,315 | INFO | Client disconnected | ip=37.63.147.195
+2026-03-26 19:34:27,730 | INFO | FACE saved | name=ae9ab0f5-49d2-4032-bb38-4d1980a1db9b | file=faces/ae9ab0f5-49d2-4032-bb38-4d1980a1db9b/64865b8a25a84b67b1de95ca2e37825b.jpg
+2026-03-26 19:34:28,021 | INFO | DB | encoding saved | userid:ae9ab0f5-49d2-4032-bb38-4d1980a1db9b
+2026-03-26 19:34:28,263 | INFO | DB | loaded 9 users | path:faces.db
+2026-03-26 19:38:08,910 | INFO | FACE saved | name=aebe114f-9b23-4ee2-93de-8efb82b7646a | file=faces/aebe114f-9b23-4ee2-93de-8efb82b7646a/3426e320d3fe4370ab75572fbc0b4f24.jpg
+2026-03-26 19:38:09,034 | INFO | DB | encoding saved | userid:aebe114f-9b23-4ee2-93de-8efb82b7646a
+2026-03-26 19:38:09,119 | INFO | DB | loaded 9 users | path:faces.db
+2026-03-26 19:41:35,947 | INFO | HTTP Request: GET https://admin.wijivox.com/items/user_information?filter%5Buserid%5D%5B_eq%5D=ae9ab0f5-49d2-4032-bb38-4d1980a1db9b "HTTP/1.1 200 OK"
+2026-03-26 19:41:36,259 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-03-26 19:41:36,263 | INFO | API SUCCESS | Reported detected face for user ID: 13849
+2026-03-26 19:42:34,147 | INFO | FACE saved | name=ae9ab0f5-49d2-4032-bb38-4d1980a1db9b | file=faces/ae9ab0f5-49d2-4032-bb38-4d1980a1db9b/af7ea3719264423f8464d391dfd7e15a.jpg
+2026-03-26 19:42:34,174 | INFO | DB | encoding saved | userid:ae9ab0f5-49d2-4032-bb38-4d1980a1db9b
+2026-03-26 19:42:34,203 | INFO | DB | loaded 9 users | path:faces.db
+2026-03-26 19:42:47,413 | ERROR | API EXCEPTION | Network error while reporting user ID 13849: 
+2026-03-26 19:45:02,610 | INFO | Client disconnected | ip=37.63.147.195
+2026-03-26 19:45:43,349 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-03-26 19:45:43,352 | INFO | API SUCCESS | Reported detected face for user ID: 13849
+2026-03-26 19:51:16,613 | INFO | Starting Face Recognition Server...
+2026-03-26 19:51:16,715 | INFO | Starting up and loading resources...
+2026-03-26 19:51:16,720 | INFO | DB | initialized | path:faces.db
+2026-03-26 19:51:16,721 | INFO | DB | loaded 9 users | path:faces.db
+2026-03-26 19:51:17,030 | INFO | HTTP Request: GET https://admin.wijivox.com/fields/user_information "HTTP/1.1 200 OK"
+2026-03-26 19:51:17,033 | INFO | Schema mapping loaded successfully.
+2026-03-26 19:55:28,020 | INFO | HTTP Request: GET https://admin.wijivox.com/items/user_information?filter%5Buserid%5D%5B_eq%5D=ae9ab0f5-49d2-4032-bb38-4d1980a1db9b "HTTP/1.1 200 OK"
+2026-03-26 19:55:28,085 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-03-26 19:55:28,087 | INFO | API SUCCESS | Reported detected face for user ID: 13849
+2026-03-26 19:56:28,477 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-03-26 19:56:28,483 | INFO | API SUCCESS | Reported detected face for user ID: 13849
+2026-03-26 19:57:07,259 | INFO | FACE saved | name=ae9ab0f5-49d2-4032-bb38-4d1980a1db9b | file=faces/ae9ab0f5-49d2-4032-bb38-4d1980a1db9b/b7075cb85fa6489980223d9cf6d11f59.jpg
+2026-03-26 19:57:07,304 | INFO | DB | encoding saved | userid:ae9ab0f5-49d2-4032-bb38-4d1980a1db9b
+2026-03-26 19:57:07,307 | INFO | DB | loaded 9 users | path:faces.db
+2026-03-26 19:57:33,450 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-03-26 19:57:33,453 | INFO | API SUCCESS | Reported detected face for user ID: 13849
+2026-03-26 19:58:33,612 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-03-26 19:58:33,616 | INFO | API SUCCESS | Reported detected face for user ID: 13849
+2026-03-26 19:58:36,325 | INFO | FACE saved | name=ae9ab0f5-49d2-4032-bb38-4d1980a1db9b | file=faces/ae9ab0f5-49d2-4032-bb38-4d1980a1db9b/e083b66711e0412bb4ea38b37d1da49a.jpg
+2026-03-26 19:58:36,355 | INFO | DB | encoding saved | userid:ae9ab0f5-49d2-4032-bb38-4d1980a1db9b
+2026-03-26 19:58:36,377 | INFO | DB | loaded 9 users | path:faces.db
+2026-03-26 19:58:54,062 | INFO | Recalculated encodings for user: ae9ab0f5-49d2-4032-bb38-4d1980a1db9b
+2026-03-26 19:58:54,066 | INFO | DB | loaded 9 users | path:faces.db
+2026-03-26 19:58:59,455 | INFO | Recalculated encodings for user: ae9ab0f5-49d2-4032-bb38-4d1980a1db9b
+2026-03-26 19:58:59,458 | INFO | DB | loaded 9 users | path:faces.db
+2026-03-26 19:59:04,945 | INFO | Recalculated encodings for user: ae9ab0f5-49d2-4032-bb38-4d1980a1db9b
+2026-03-26 19:59:04,947 | INFO | DB | loaded 9 users | path:faces.db
+2026-03-26 19:59:17,206 | INFO | Client disconnected | ip=37.63.147.195
+2026-03-26 19:59:23,106 | INFO | Client disconnected | ip=37.63.147.195
+2026-03-26 21:02:42,705 | INFO | HTTP Request: GET https://admin.wijivox.com/items/user_information?filter%5Buserid%5D%5B_eq%5D=aebe114f-9b23-4ee2-93de-8efb82b7646a "HTTP/1.1 200 OK"
+2026-03-26 21:02:42,922 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-03-26 21:02:42,925 | INFO | API SUCCESS | Reported detected face for user ID: 1
+2026-03-26 21:03:17,657 | INFO | HTTP Request: GET https://admin.wijivox.com/items/user_information?filter%5Buserid%5D%5B_eq%5D=bad629f7-415f-4ddf-907f-8cf375f02e2c "HTTP/1.1 200 OK"
+2026-03-26 21:03:17,756 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-03-26 21:03:17,759 | INFO | API SUCCESS | Reported detected face for user ID: 5682
+2026-03-26 21:03:35,002 | INFO | Client disconnected | ip=46.41.216.5
+2026-04-13 08:21:57,224 | INFO | Shutting down Thread Pool and HTTP client...
+2026-04-13 08:21:57,230 | INFO | Shutdown complete.
+2026-04-14 05:00:11,871 | INFO | Starting Face Recognition Server...
+2026-04-14 05:00:12,573 | INFO | Starting up and loading resources...
+2026-04-14 05:00:12,601 | INFO | DB | initialized | path:faces.db
+2026-04-14 05:00:12,602 | INFO | DB | loaded 9 users | path:faces.db
+2026-04-14 05:00:15,223 | INFO | HTTP Request: GET https://admin.wijivox.com/fields/user_information "HTTP/1.1 200 OK"
+2026-04-14 05:00:15,228 | INFO | Schema mapping loaded successfully.
+2026-04-16 12:20:04,125 | INFO | Client disconnected | ip=46.100.90.247
+2026-04-16 12:34:53,873 | INFO | Client disconnected | ip=46.100.90.247
+2026-04-16 12:35:46,982 | INFO | Client disconnected | ip=46.100.90.247
+2026-04-19 12:06:16,149 | INFO | Client disconnected | ip=46.100.90.247
+2026-04-19 12:06:40,606 | INFO | HTTP Request: GET https://admin.wijivox.com/items/user_information?filter%5Buserid%5D%5B_eq%5D=aebe114f-9b23-4ee2-93de-8efb82b7646a "HTTP/1.1 200 OK"
+2026-04-19 12:06:40,865 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-04-19 12:06:40,867 | INFO | API SUCCESS | Reported detected face for user ID: 1
+2026-04-19 12:07:37,043 | INFO | Client disconnected | ip=46.100.90.247
+2026-04-19 12:09:46,402 | INFO | Client disconnected | ip=46.100.90.247
+2026-04-19 12:39:04,640 | INFO | HTTP Request: GET https://admin.wijivox.com/items/user_information?filter%5Buserid%5D%5B_eq%5D=aebe114f-9b23-4ee2-93de-8efb82b7646a "HTTP/1.1 200 OK"
+2026-04-19 12:39:04,912 | INFO | HTTP Request: POST https://admin.wijivox.com/items/detected_faces "HTTP/1.1 200 OK"
+2026-04-19 12:39:04,914 | INFO | API SUCCESS | Reported detected face for user ID: 1
+2026-04-19 12:39:40,921 | INFO | Client disconnected | ip=46.100.90.247
+2026-04-19 12:44:19,101 | INFO | Client disconnected | ip=46.100.90.247
+2026-04-24 10:36:11,858 | INFO | Shutting down Thread Pool and HTTP client...
+2026-04-24 10:36:11,883 | INFO | Shutdown complete.
+2026-06-27 05:03:50,446 | INFO | Starting Face Recognition Server...
+2026-06-27 05:03:51,033 | INFO | Starting up and loading resources...
+2026-06-27 05:03:51,065 | INFO | DB | initialized | path:faces.db
+2026-06-27 05:03:51,075 | INFO | DB | loaded 9 users | path:faces.db
+2026-06-27 05:03:51,534 | INFO | HTTP Request: GET https://admin.wijivox.com/fields/user_information "HTTP/1.1 200 OK"
+2026-06-27 05:03:51,536 | INFO | Schema mapping loaded successfully.
+2026-07-07 07:08:54,082 | INFO | Shutting down Thread Pool and HTTP client...
+2026-07-07 07:08:54,089 | INFO | Shutdown complete.
+2026-07-11 11:18:47,073 | INFO | Starting Face Recognition Server...
+2026-07-11 11:18:47,639 | INFO | Starting up and loading resources...
+2026-07-11 11:18:47,677 | INFO | DB | initialized | path:faces.db
+2026-07-11 11:18:47,678 | INFO | DB | loaded 9 users | path:faces.db
+2026-07-11 11:18:48,248 | INFO | HTTP Request: GET https://admin.wijivox.com/fields/user_information "HTTP/1.1 200 OK"
+2026-07-11 11:18:48,250 | INFO | Schema mapping loaded successfully.

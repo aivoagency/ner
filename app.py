@@ -537,13 +537,55 @@ def cv_rate():
         return jsonify({'success': False, 'message': f'خطا در ارزیابی رزومه: {e}'}), 400
 
 
+@app.route('/api/sales/predict', methods=['POST'])
+def sales_predict_route():
+    """Analyse sales JSON and forecast revenue/orders by month, staff, product."""
+    from sales_predict import predict_sales
+
+    body = request.get_json(silent=True) or {}
+    sales_payload = body.get('sales') or body.get('data') or body
+    horizon = (body.get('horizon') or '3months').strip().lower()
+    if horizon not in ('1month', '3months', '1year', 'auto'):
+        horizon = '3months'
+
+    if not sales_payload:
+        return jsonify({'success': False, 'message': 'داده فروش (sales) ارسال نشده'}), 400
+
+    try:
+        result = predict_sales(sales_payload, horizon=horizon)
+        return jsonify(result)
+    except RuntimeError as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'خطا در پیش‌بینی فروش: {e}'}), 400
+
+
 @app.route('/api/transcribe/progress', methods=['GET'])
 def transcribe_progress():
     """Live Whisper model download / transcription progress for the voice page."""
-    from audio_transcribe import get_download_progress, get_model_status, _progress_percent
+    try:
+        from audio_transcribe import get_download_progress, get_model_status, _progress_percent
+    except ImportError:
+        return jsonify({
+            'success': False,
+            'phase': 'error',
+            'message': 'کتابخانه faster-whisper نصب نیست. اجرا کنید: pip install faster-whisper pydub',
+            'model': {'ready': False, 'phase': 'error'},
+        }), 500
 
-    p = get_download_progress()
-    status = get_model_status()
+    try:
+        p = get_download_progress()
+        status = get_model_status()
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'phase': 'error',
+            'message': str(e),
+            'model': {'ready': False, 'phase': 'error'},
+        }), 500
+
     downloaded = int(status.get('downloaded') or p.get('downloaded') or 0)
     total = int(status.get('total') or p.get('total') or status.get('expected_bytes') or 0)
 
@@ -561,33 +603,62 @@ def transcribe_progress():
 @app.route('/api/transcribe/model', methods=['GET'])
 def transcribe_model_status():
     """Whisper model name, size, and download readiness."""
-    from audio_transcribe import get_model_status
-
-    return jsonify({'success': True, **get_model_status()})
+    try:
+        from audio_transcribe import get_model_status
+        return jsonify({'success': True, **get_model_status()})
+    except ImportError:
+        return jsonify({
+            'success': False,
+            'ready': False,
+            'phase': 'error',
+            'message': 'کتابخانه faster-whisper نصب نیست. اجرا کنید: pip install faster-whisper pydub',
+        }), 500
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'ready': False,
+            'phase': 'error',
+            'message': str(e),
+        }), 500
 
 
 @app.route('/api/transcribe/model/download', methods=['POST'])
 def transcribe_model_download():
-    from audio_transcribe import start_model_download
-
-    status = start_model_download()
-    return jsonify({'success': True, **status})
+    try:
+        from audio_transcribe import start_model_download
+        status = start_model_download()
+        return jsonify({'success': True, **status})
+    except ImportError:
+        return jsonify({
+            'success': False,
+            'message': 'کتابخانه faster-whisper نصب نیست. اجرا کنید: pip install faster-whisper pydub',
+        }), 500
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
 
 
 @app.route('/api/transcribe/model/pause', methods=['POST'])
 def transcribe_model_pause():
-    from audio_transcribe import pause_model_download
-
-    status = pause_model_download()
-    return jsonify({'success': True, **status})
+    try:
+        from audio_transcribe import pause_model_download
+        status = pause_model_download()
+        return jsonify({'success': True, **status})
+    except ImportError:
+        return jsonify({'success': False, 'message': 'کتابخانه faster-whisper نصب نیست'}), 500
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
 
 
 @app.route('/api/transcribe/model/resume', methods=['POST'])
 def transcribe_model_resume():
-    from audio_transcribe import resume_model_download
-
-    status = resume_model_download()
-    return jsonify({'success': True, **status})
+    try:
+        from audio_transcribe import resume_model_download
+        status = resume_model_download()
+        return jsonify({'success': True, **status})
+    except ImportError:
+        return jsonify({'success': False, 'message': 'کتابخانه faster-whisper نصب نیست'}), 500
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
 
 
 @app.route('/api/transcribe', methods=['POST'])
@@ -676,6 +747,31 @@ def transcribe_audio():
         'saved': bool(saved and saved.get('success')),
         'faq': saved if saved and saved.get('success') else None,
     })
+
+
+# --- Production: serve Vite build (npm run build → dist/) ---
+from pathlib import Path
+from flask import send_from_directory
+
+_DIST = Path(__file__).resolve().parent / 'dist'
+
+
+@app.route('/', defaults={'spa_path': ''})
+@app.route('/<path:spa_path>')
+def serve_spa(spa_path):
+    """Serve React SPA in production; API routes under /api/ take precedence."""
+    if spa_path.startswith('api/') or spa_path.startswith('api'):
+        return jsonify({'success': False, 'message': 'Not found'}), 404
+    if not _DIST.is_dir():
+        return jsonify({
+            'status': 'ok',
+            'message': 'Python NER API is running. Run npm run build to serve the UI.',
+        })
+    if spa_path:
+        target = _DIST / spa_path
+        if target.is_file():
+            return send_from_directory(_DIST, spa_path)
+    return send_from_directory(_DIST, 'index.html')
 
 
 if __name__ == '__main__':

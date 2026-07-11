@@ -1,0 +1,85 @@
+export const SAMPLE_SALES = {
+  data: [
+    {
+      id: 54,
+      date_created: '2026-03-08T14:42:33.714Z',
+      phone_number: '09143085341',
+      price: '98000000',
+      branch: 'vip',
+      discount: 49000000,
+      final_price: '49000000',
+      method: 'پوز',
+      products: [
+        {
+          barcode: '5WVFS77001104d540',
+          price: '98000000',
+          attrebutes: '{"color":"لوگو سرمه ای","size":36,"hex":null}',
+          quantity: 1,
+        },
+      ],
+      last_name: 'نیکبخت',
+      order_status: 'نهایی',
+      first_name: 'رویا',
+      staff: {
+        first_name: 'رضا',
+        last_name: 'کردی بلفه تیموری',
+      },
+    },
+    {
+      id: 55,
+      date_created: '2026-03-08T14:58:21.436Z',
+      phone_number: '09143085341',
+      price: '68000000',
+      branch: 'vip',
+      discount: 24000000,
+      final_price: '44000000',
+      method: 'پوز',
+      products: [
+        {
+          barcode: '5WVFB50001155d506',
+          price: '68000000',
+          attrebutes: '{"color":"سرمه ای","size":6,"hex":null}',
+          quantity: 1,
+        },
+      ],
+      last_name: 'نیکبخت',
+      order_status: 'نهایی',
+      first_name: 'رویا',
+      discount_type: 'تخفیف',
+      staff: {
+        first_name: 'رضا',
+        last_name: 'کردی بلفه تیموری',
+      },
+    },
+    {
+      id: 56,
+      date_created: '2026-03-08T15:53:27.596Z',
+      phone_number: '09144099198',
+      price: '336000000',
+      branch: 'dress',
+      final_price: '336000000',
+      method: 'پوز',
+      products: [
+        {
+          barcode: '0WVFD387011220138',
+          price: '88000000',
+          attrebutes: 'شلوار ساده دیپلمات مشکی 44',
+          quantity: '1',
+        },
+        {
+          barcode: '6WVFD887011556244',
+          price: '248000000',
+          attrebutes: 'کت گیپور کرم مشکی سایز 44',
+          quantity: '1',
+        },
+      ],
+      last_name: 'مرندی',
+      order_status: 'نهایی',
+      first_name: 'صدف',
+      staff: {
+        first_name: 'شهاب ',
+        last_name: 'بهنام فرد',
+      },
+    },
+  ],
+}

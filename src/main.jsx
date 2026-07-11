@@ -5,6 +5,8 @@ import App from './App.jsx'
 import VoicePage from './VoicePage.jsx'
 import BackgroundRemovePage from './BackgroundRemovePage.jsx'
 import CVRatePage from './CVRatePage.jsx'
+import SalesPredictPage from './SalesPredictPage.jsx'
+import SalesAnalyticsPage from './SalesAnalyticsPage.jsx'
 import './App.css'
 
 createRoot(document.getElementById('root')).render(
@@ -15,6 +17,8 @@ createRoot(document.getElementById('root')).render(
         <Route path="/voice" element={<VoicePage />} />
         <Route path="/remove-bg" element={<BackgroundRemovePage />} />
         <Route path="/cv-rate" element={<CVRatePage />} />
+        <Route path="/sales-predict" element={<SalesPredictPage />} />
+        <Route path="/sales-analytics" element={<SalesAnalyticsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

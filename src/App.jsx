@@ -806,6 +806,9 @@ export default function App() {
             <Link className="nav-link" to="/cv-rate">
               امتیاز CV
             </Link>
+            <Link className="nav-link" to="/sales-predict">
+              پیش‌بینی فروش
+            </Link>
           </nav>
         </header>
 

@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+  <title>سیستم تشخیص چهره هوشمند</title>
+
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111827;
+      --accent: #00ff88;
+      --accent-hover: #00cc6a;
+      --danger: #ff4d4d;
+      --wait: #eab308;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --border: #1f2937;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: Vazirmatn, system-ui, sans-serif;
+      background: radial-gradient(circle at top, var(--panel), #000);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transition: padding-right 0.4s cubic-bezier(0.16, 1, 0.3, 1), padding-bottom 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+      overflow-x: hidden;
+    }
+
+    body.panel-open {
+      padding-right: min(320px, 100vw);
+    }
+
+    /* ===== Header ===== */
+    header {
+      padding: 20px;
+      text-align: center;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 1.6rem;
+      color: var(--accent);
+      text-shadow: 0 0 20px rgba(0, 255, 136, 0.3);
+    }
+
+    /* ===== Video Card ===== */
+    .card {
+      position: relative;
+      width: min(95%, 720px);
+      aspect-ratio: 4/3;
+      background: var(--bg);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+      transition: box-shadow 0.3s ease;
+      margin-bottom: 20px;
+    }
+
+    video,
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    video {
+      transform: scaleX(-1);
+    }
+
+    canvas {
+      z-index: 5;
+      cursor: pointer;
+    }
+
+    /* ===== HUD ===== */
+    .hud {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      background: rgba(0, 0, 0, 0.65);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-family: monospace;
+      backdrop-filter: blur(4px);
+      z-index: 10;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      direction: ltr;
+    }
+
+    /* ===== Buttons ===== */
+    .btn-primary {
+      height: 46px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-family: inherit;
+      font-weight: bold;
+      cursor: pointer;
+      border: none;
+      transition: all 0.2s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+      color: #000;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 12px rgba(0, 255, 136, 0.3);
+    }
+
+    /* ===== Overlays & Effects ===== */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 15;
+      backdrop-filter: blur(8px);
+      background: rgba(0, 0, 0, 0.7);
+      color: var(--danger);
+      font-size: 1.2rem;
+      font-weight: bold;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s;
+    }
+
+    .overlay.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .status-text {
+      text-align: center;
+      margin: 15px 0 5px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* ===== Profile Panel (Desktop Default) ===== */
+    .profile-panel {
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: 320px;
+      height: 100vh;
+      background: rgba(11, 15, 20, 0.98);
+      backdrop-filter: blur(20px);
+      border-left: 1px solid var(--border);
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      padding: 24px;
+      box-shadow: -10px 0 50px rgba(0, 0, 0, 0.8);
+      transform: translateX(100%);
+      transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+      overflow-y: auto;
+    }
+
+    .profile-panel.open {
+      transform: translateX(0);
+    }
+
+    .panel-header {
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .panel-header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .panel-header h2 {
+      margin: 0;
+      font-size: 1.2rem;
+      color: var(--accent);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .nav-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      padding: 4px 8px;
+      border-radius: 8px;
+    }
+
+    .nav-btn {
+      background: rgba(255, 255, 255, 0.1);
+      border: none;
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      transition: background 0.2s;
+    }
+
+    .nav-btn:hover:not(:disabled) {
+      background: var(--accent);
+      color: #000;
+    }
+
+    .nav-btn:disabled {
+      opacity: 0.3;
+      cursor: not-allowed;
+    }
+
+    .history-counter {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: monospace;
+      min-width: 30px;
+      text-align: center;
+    }
+
+    .icon-btn {
+      background: rgba(255, 255, 255, 0.05);
+      border: none;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      color: var(--text);
+      transition: background 0.2s;
+    }
+
+    .icon-btn:hover {
+      background: rgba(255, 77, 77, 0.2);
+      color: var(--danger);
+    }
+
+    .panel-details {
+      flex-grow: 1;
+    }
+
+    .detail-item {
+      margin-bottom: 12px;
+      background: #1f2937;
+      padding: 12px 14px;
+      border-radius: 10px;
+      animation: fadeIn 0.3s ease;
+    }
+
+    @keyframes fadeIn {
+      from {
+        opacity: 0;
+        transform: translateY(5px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .detail-key {
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 6px;
+      display: block;
+    }
+
+    .detail-value {
+      color: #fff;
+      font-weight: 600;
+      font-size: 14px;
+      word-break: break-word;
+      display: block;
+    }
+
+    /* Pulse Animations */
+    .pulse-wait {
+      animation: pulseWait 2s infinite;
+    }
+
+    .pulse-danger {
+      animation: pulseDanger 2s infinite;
+    }
+
+    @keyframes pulseWait {
+      70% {
+        box-shadow: 0 0 0 15px rgba(234, 179, 8, 0);
+      }
+
+      100% {
+        box-shadow: 0 0 0 0 rgba(234, 179, 8, 0);
+      }
+    }
+
+    @keyframes pulseDanger {
+      70% {
+        box-shadow: 0 0 0 15px rgba(255, 77, 77, 0);
+      }
+
+      100% {
+        box-shadow: 0 0 0 0 rgba(255, 77, 77, 0);
+      }
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #4b5563;
+      border-radius: 10px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #6b7280;
+    }
+
+    /* ===== Mobile & Responsive Styles ===== */
+    @media (max-width: 768px) {
+      body.panel-open {
+        padding-right: 0;
+        padding-bottom: 60vh;
+      }
+
+      .profile-panel {
+        top: auto;
+        bottom: 0;
+        right: 0;
+        left: 0;
+        width: 100%;
+        height: 60vh;
+        border-left: none;
+        border-top: 1px solid var(--border);
+        border-radius: 24px 24px 0 0;
+        transform: translateY(100%);
+        box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.8);
+      }
+
+      .profile-panel.open {
+        transform: translateY(0);
+      }
+
+      .profile-panel::before {
+        content: '';
+        position: absolute;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 45px;
+        height: 5px;
+        background: rgba(255, 255, 255, 0.2);
+        border-radius: 10px;
+        z-index: 10;
+      }
+
+      .panel-header {
+        margin-top: 12px;
+      }
+    }
+
+    /* ===== Print Styles ===== */
+    @media print {
+
+      body>*:not(.profile-panel),
+      .profile-panel .nav-controls,
+      .profile-panel .icon-btn,
+      .profile-panel .btn-primary {
+        display: none !important;
+      }
+
+      .profile-panel {
+        position: static;
+        width: 100%;
+        height: auto;
+        box-shadow: none;
+        border: none;
+        background: #fff;
+        color: #000;
+        padding: 0;
+        backdrop-filter: none;
+        transform: none;
+      }
+
+      .panel-header {
+        border-bottom: 1px solid #ccc;
+      }
+
+      .panel-header h2 {
+        color: #000;
+      }
+
+      .detail-item {
+        background: #f0f0f0;
+      }
+
+      .detail-key {
+        color: #555;
+      }
+
+      .detail-value {
+        color: #000;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <header>
+    <h1>سیستم تشخیص چهره</h1>
+  </header>
+
+  <div class="card pulse-wait" id="videoCard">
+    <video id="video" autoplay muted playsinline></video>
+    <canvas id="canvas"></canvas>
+    <div id="hud" class="hud">آماده سازی...</div>
+    <div id="disconnectOverlay" class="overlay">❌ ارتباط با سرور قطع شد</div>
+  </div>
+
+  <div class="status-text" id="statusText">در حال دسترسی به دوربین...</div>
+
+  <aside id="profilePanel" class="profile-panel">
+    <div class="panel-header">
+      <div class="panel-header-top">
+        <div class="nav-controls">
+          <button id="nextBtn" class="nav-btn" title="شخص بعدی (جدیدتر)">▶</button>
+          <span id="historyCounter" class="history-counter">0/0</span>
+          <button id="prevBtn" class="nav-btn" title="شخص قبلی (قدیمی‌تر)">◀</button>
+        </div>
+        <button id="closePanelBtn" class="icon-btn" aria-label="بستن">✕</button>
+      </div>
+      <h2 id="panelName">در حال بارگذاری...</h2>
+    </div>
+    <div id="panelDetails" class="panel-details"></div>
+    <button id="printBtn" class="btn-primary" style="margin-top: auto; width: 100%; flex-shrink: 0;">🖨️ چاپ
+      مشخصات</button>
+  </aside>
+
+  <script>
+    // =================================================================================
+    //  سیستم تشخیص چهره - نسخه پروداکشن
+    // =================================================================================
+
+    // --- 1. CONFIGURATION & STATE MANAGEMENT ---
+
+    const CONFIG = {
+      VIDEO_WIDTH: 640,
+      FPS_MAX: 15,
+      JPEG_QUALITY: 0.7,
+      WS_BUFFER_LIMIT: 1024 * 1024,
+      UI_UPDATE_RATE: 500,
+      MAX_HISTORY: 10,       // حداکثر تعداد افراد در تاریخچه (افزایش یافت)
+      MANUAL_TIMEOUT: 15000  // زمان بازگشت به حالت اتوماتیک (میلی ثانیه)
+    };
+
+    const STATE = {
+      ws: null,
+      isConnected: false,
+      isSending: false,
+      facesInCurrentFrame: [],
+
+      history: [],
+      historyIndex: 0,
+      activeFaceName: null,
+      isManualMode: false,
+      manualTimeoutId: null,
+      clickedUnknownFace: null,
+
+      rtt: 0, frontendFps: 0,
+      framesCount: 0, lastFpsTs: performance.now(),
+      lastFrameSentTs: 0, lastUiUpdateTs: 0
+    };
+
+
+    // --- 2. DOM ELEMENT CACHING ---
+
+    const DOM = {
+      body: document.body,
+      video: document.getElementById("video"),
+      canvas: document.getElementById("canvas"),
+      ctx: document.getElementById("canvas").getContext("2d", { alpha: true, desynchronized: true }),
+      card: document.getElementById("videoCard"),
+      hud: document.getElementById("hud"),
+      status: document.getElementById("statusText"),
+      overlay: document.getElementById("disconnectOverlay"),
+      panel: document.getElementById("profilePanel"),
+      panelName: document.getElementById("panelName"),
+      panelDetails: document.getElementById("panelDetails"),
+      closePanelBtn: document.getElementById("closePanelBtn"),
+      printBtn: document.getElementById("printBtn"),
+      prevBtn: document.getElementById("prevBtn"),
+      nextBtn: document.getElementById("nextBtn"),
+      historyCounter: document.getElementById("historyCounter")
+    };
+
+    const offscreenCanvas = document.createElement("canvas");
+    const offscreenCtx = offscreenCanvas.getContext("2d", { willReadFrequently: true });
+
+
+    // --- 3. CORE LOGIC: CAMERA, WEBSOCKET, MAIN LOOP ---
+
+    async function initCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: CONFIG.VIDEO_WIDTH }, facingMode: "user" }
+        });
+        DOM.video.srcObject = stream;
+        DOM.video.onloadedmetadata = () => {
+          DOM.video.play();
+          resizeCanvases();
+          connectWebSocket();
+          requestAnimationFrame(mainLoop);
+        };
+      } catch (err) {
+        console.error("Camera access error:", err);
+        DOM.status.textContent = "❌ خطا در دسترسی به دوربین.";
+      }
+    }
+
+    let reconnectTimeout = 1000;
+    function connectWebSocket() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      STATE.ws = new WebSocket(`${proto}://${location.host}/ws/face`);
+
+      STATE.ws.onopen = () => {
+        STATE.isConnected = true;
+        reconnectTimeout = 1000;
+        DOM.status.textContent = "🟢 متصل به سرور پردازش";
+        DOM.overlay.classList.remove("active");
+        DOM.card.className = "card";
+        STATE.facesInCurrentFrame = [];
+      };
+
+      STATE.ws.onclose = () => {
+        STATE.isConnected = false;
+        DOM.status.textContent = "🔴 قطع ارتباط. در حال تلاش مجدد...";
+        DOM.overlay.classList.add("active");
+        DOM.card.className = "card pulse-danger";
+        setTimeout(connectWebSocket, reconnectTimeout);
+        reconnectTimeout = Math.min(reconnectTimeout * 1.5, 10000);
+      };
+
+      STATE.ws.onmessage = (e) => {
+        STATE.isSending = false;
+        STATE.rtt = Math.round(performance.now() - STATE.lastFrameSentTs);
+        try {
+          const data = JSON.parse(e.data);
+          STATE.facesInCurrentFrame = data.faces || [];
+          processFacesData(STATE.facesInCurrentFrame);
+        } catch (err) {
+          console.error("Error parsing server message:", err);
+        }
+      };
+
+      STATE.ws.onerror = (err) => {
+        console.error("WebSocket Error:", err);
+        STATE.isSending = false;
+      };
+    }
+
+    function mainLoop(timestamp) {
+      updateFps(timestamp);
+
+      if (STATE.isConnected && !STATE.isSending) {
+        if (timestamp - STATE.lastFrameSentTs > (1000 / CONFIG.FPS_MAX)) {
+          sendFrame();
+          STATE.lastFrameSentTs = performance.now();
+        }
+      }
+
+      drawFaceBoxes();
+
+      if (timestamp - STATE.lastUiUpdateTs > CONFIG.UI_UPDATE_RATE) {
+        updateHud();
+        STATE.lastUiUpdateTs = timestamp;
+      }
+      requestAnimationFrame(mainLoop);
+    }
+
+
+    // --- 4. FACE PROCESSING & HISTORY MANAGEMENT (THE NEW LOGIC) ---
+
+    /**
+     * Processes face data from the server, manages history, and controls the panel display.
+     * This is the core logic for deciding who to show.
+     * @param {Array} faces - Array of face objects received from the server.
+     */
+    /**
+ * Processes face data from the server, manages history, and controls the panel display.
+ * This is the core logic for deciding who to show.
+ * @param {Array} faces - Array of face objects received from the server.
+ */
+    function processFacesData(faces) {
+      const knownFacesInFrame = faces.filter(f => f.name !== "Unknown" && f.name !== "ناشناس");
+      const historyNames = new Set(STATE.history.map(h => h.name));
+
+      // 1. Find newly arrived faces (present in frame, but not in history yet)
+      const newlyArrivedFaces = knownFacesInFrame.filter(f => !historyNames.has(f.name));
+
+      // 2. Add new arrivals to the front of the history
+      if (newlyArrivedFaces.length > 0) {
+        STATE.history.unshift(...newlyArrivedFaces);
+
+        // Trim history if it exceeds the max limit
+        if (STATE.history.length > CONFIG.MAX_HISTORY) {
+          STATE.history.length = CONFIG.MAX_HISTORY;
+        }
+      }
+
+      // 3. Automatic Panel Control (if user isn't manually browsing)
+      if (!STATE.isManualMode) {
+        if (knownFacesInFrame.length > 0) {
+          // If there were new arrivals, automatically switch to the newest one
+          if (newlyArrivedFaces.length > 0) {
+            STATE.historyIndex = 0; // The newest is always at index 0
+            STATE.clickedUnknownFace = null;
+            renderPanel();
+          }
+          // If no new faces, but the panel is closed, open it for the most recent person still in frame.
+          else if (!isPanelOpen()) {
+            const mostRecentInFrame = STATE.history.find(h => knownFacesInFrame.some(f => f.name === h.name));
+            if (mostRecentInFrame) {
+              STATE.historyIndex = STATE.history.indexOf(mostRecentInFrame);
+              renderPanel();
+            }
+          }
+          openProfilePanel();
+        } else if (faces.length === 0) {
+          // تغییر اصلی: پنل فقط زمانی بسته می‌شود که کادر کاملا خالی از چهره باشد
+          // اگر چهره ناشناسی در تصویر باشد، این قسمت اجرا نشده و پنل باز می‌ماند
+          closeProfilePanel();
+        }
+      }
+    }
+
+
+
+    // --- 5. PANEL UI MANAGEMENT & RENDERING ---
+
+    function openProfilePanel() {
+      if (isPanelOpen()) return;
+      DOM.panel.classList.add("open");
+      DOM.body.classList.add("panel-open");
+    }
+
+    function closeProfilePanel() {
+      if (!isPanelOpen()) return;
+      DOM.panel.classList.remove("open");
+      DOM.body.classList.remove("panel-open");
+      STATE.activeFaceName = null;
+      // If we close the panel, reset manual mode.
+      STATE.isManualMode = false;
+      STATE.clickedUnknownFace = null;
+      if (STATE.manualTimeoutId) clearTimeout(STATE.manualTimeoutId);
+    }
+
+
+    function isPanelOpen() {
+      return DOM.panel.classList.contains("open");
+    }
+
+    /**
+     * Renders the profile information in the side panel.
+     * Uses DocumentFragment for optimal performance and security (avoids innerHTML).
+     */
+    function renderPanel() {
+      // Handle case where an unknown face was clicked
+      if (STATE.clickedUnknownFace) {
+        DOM.panelName.textContent = "فرد ناشناس";
+        DOM.panelDetails.innerHTML = ''; // Clear previous details
+        const item = createDetailItem("", "این فرد در سیستم ثبت نشده است.", 'var(--danger)');
+        DOM.panelDetails.appendChild(item);
+        STATE.activeFaceName = STATE.clickedUnknownFace.name; // For highlighting the box
+        updateNavButtons();
+        return;
+      }
+
+      if (STATE.history.length === 0 || STATE.historyIndex < 0) return;
+
+      const faceData = STATE.history[STATE.historyIndex];
+      if (!faceData) return;
+
+      STATE.activeFaceName = faceData.name;
+      const profile = faceData.profile || {};
+
+      // Determine full name
+      let fullName = faceData.name;
+      if (profile["نام"] && profile["نام خانوادگی"]) {
+        fullName = `${profile["نام"]} ${profile["نام خانوادگی"]}`;
+      } else if (profile["نام کامل"]) {
+        fullName = profile["نام کامل"];
+      } else if (profile["نام"]) {
+        fullName = profile["نام"];
+      }
+      DOM.panelName.textContent = fullName;
+
+      // Use DocumentFragment for efficient DOM updates
+      const fragment = document.createDocumentFragment();
+      const profileKeys = Object.keys(profile);
+
+      if (profileKeys.length === 0) {
+        fragment.appendChild(createDetailItem("", "اطلاعات تکمیلی یافت نشد.", 'var(--wait)'));
+      } else {
+        let detailsFound = false;
+        for (const [key, value] of Object.entries(profile)) {
+          if (!value || key === "نام" || key === "نام خانوادگی" || key === "نام کامل") continue;
+          fragment.appendChild(createDetailItem(key, String(value)));
+          detailsFound = true;
+        }
+        if (!detailsFound) {
+          fragment.appendChild(createDetailItem("", "فقط نام ثبت شده است."));
+        }
+      }
+
+      DOM.panelDetails.innerHTML = ''; // Clear old content
+      DOM.panelDetails.appendChild(fragment);
+      updateNavButtons();
+    }
+
+    function createDetailItem(key, value, valueColor = '#fff') {
+      const itemDiv = document.createElement('div');
+      itemDiv.className = 'detail-item';
+
+      if (key) {
+        const keySpan = document.createElement('span');
+        keySpan.className = 'detail-key';
+        keySpan.textContent = key;
+        itemDiv.appendChild(keySpan);
+      }
+
+      const valueSpan = document.createElement('span');
+      valueSpan.className = 'detail-value';
+      valueSpan.textContent = value;
+      valueSpan.style.color = valueColor;
+      itemDiv.appendChild(valueSpan);
+
+      return itemDiv;
+    }
+
+    function updateNavButtons() {
+      const total = STATE.history.length;
+
+      if (STATE.clickedUnknownFace || total === 0) {
+        DOM.historyCounter.textContent = "-/-";
+        DOM.prevBtn.disabled = true;
+        DOM.nextBtn.disabled = true;
+        return;
+      }
+      DOM.historyCounter.textContent = `${STATE.historyIndex + 1}/${total}`;
+      DOM.prevBtn.disabled = STATE.historyIndex >= total - 1;
+      DOM.nextBtn.disabled = STATE.historyIndex <= 0;
+    }
+
+    function setManualMode() {
+      STATE.isManualMode = true;
+      if (STATE.manualTimeoutId) clearTimeout(STATE.manualTimeoutId);
+
+      STATE.manualTimeoutId = setTimeout(() => {
+        STATE.isManualMode = false;
+        STATE.clickedUnknownFace = null;
+        // Optional: you can add logic here to auto-switch back to the newest person in frame
+      }, CONFIG.MANUAL_TIMEOUT);
+    }
+
+
+    // --- 6. EVENT HANDLERS ---
+
+    DOM.closePanelBtn.onclick = closeProfilePanel;
+
+    DOM.nextBtn.onclick = () => { // Newer person -> smaller index
+      if (STATE.historyIndex > 0) {
+        STATE.historyIndex--;
+        STATE.clickedUnknownFace = null;
+        setManualMode();
+        renderPanel();
+      }
+    };
+
+    DOM.prevBtn.onclick = () => { // Older person -> larger index
+      if (STATE.historyIndex < STATE.history.length - 1) {
+        STATE.historyIndex++;
+        STATE.clickedUnknownFace = null;
+        setManualMode();
+        renderPanel();
+      }
+    };
+
+    DOM.canvas.addEventListener('click', (e) => {
+      if (!STATE.facesInCurrentFrame || STATE.facesInCurrentFrame.length === 0) return;
+
+      const rect = DOM.canvas.getBoundingClientRect();
+      const clickX = e.clientX - rect.left;
+      const clickY = e.clientY - rect.top;
+      const metrics = getRenderedVideoMetrics();
+      const PADDING = 15;
+
+      let clickedFace = null;
+      for (const face of STATE.facesInCurrentFrame) {
+        if (!face.box) continue;
+        const { x, y, w, h } = mapBoxToCanvas(face.box, metrics);
+        if (clickX >= (x - PADDING) && clickX <= (x + w + PADDING) &&
+          clickY >= (y - PADDING) && clickY <= (y + h + PADDING)) {
+          clickedFace = face;
+          break;
+        }
+      }
+
+      if (clickedFace) {
+        setManualMode();
+        openProfilePanel();
+
+        if (clickedFace.name === "Unknown" || clickedFace.name === "ناشناس") {
+          STATE.clickedUnknownFace = clickedFace;
+        } else {
+          STATE.clickedUnknownFace = null;
+          let idx = STATE.history.findIndex(h => h.name === clickedFace.name);
+          if (idx !== -1) {
+            STATE.historyIndex = idx;
+          } else {
+            // If somehow not in history (edge case), add it.
+            STATE.history.unshift(clickedFace);
+            STATE.historyIndex = 0;
+          }
+        }
+        renderPanel();
+      }
+    });
+
+    DOM.printBtn.onclick = () => window.print();
+
+    window.addEventListener("resize", () => {
+      clearTimeout(window.resizeTimer);
+      window.resizeTimer = setTimeout(resizeCanvases, 200);
+    });
+
+    // --- 7. DRAWING & UTILITY FUNCTIONS ---
+
+    function sendFrame() {
+      if (STATE.ws.readyState !== WebSocket.OPEN || STATE.ws.bufferedAmount > CONFIG.WS_BUFFER_LIMIT) return;
+      STATE.isSending = true;
+      offscreenCtx.drawImage(DOM.video, 0, 0, offscreenCanvas.width, offscreenCanvas.height);
+      let quality = STATE.rtt > 400 ? 0.4 : (STATE.rtt > 200 ? 0.55 : CONFIG.JPEG_QUALITY);
+      offscreenCanvas.toBlob(blob => {
+        if (blob && STATE.ws.readyState === WebSocket.OPEN) {
+          STATE.ws.send(blob);
+        } else {
+          STATE.isSending = false;
+        }
+      }, "image/jpeg", quality);
+    }
+
+    function drawFaceBoxes() {
+      DOM.ctx.clearRect(0, 0, DOM.canvas.width, DOM.canvas.height);
+      if (!STATE.facesInCurrentFrame || STATE.facesInCurrentFrame.length === 0) return;
+      const metrics = getRenderedVideoMetrics();
+
+      for (const face of STATE.facesInCurrentFrame) {
+        if (!face.box) continue;
+        const { x, y, w, h } = mapBoxToCanvas(face.box, metrics);
+
+
+        let color = face.is_lookalike ? '#eab308' : '#00ff88';
+        if (face.name === "Unknown" || face.name === "ناشناس") color = '#ff4d4d';
+
+
+        DOM.ctx.strokeStyle = color;
+        DOM.ctx.strokeRect(x, y, w, h);
+
+        let displayName = face.name;
+        if (face.profile && face.profile["نام"]) {
+          displayName = face.profile["نام خانوادگی"] ? `${face.profile["نام"]} ${face.profile["نام خانوادگی"]}` : face.profile["نام"];
+        }
+
+        const textY = y + h + 8;
+        const textMetrics = DOM.ctx.measureText(displayName);
+        const textWidth = textMetrics.width + 20;
+
+        DOM.ctx.fillStyle = "rgba(0, 0, 0, 0.75)";
+        DOM.ctx.beginPath();
+        DOM.ctx.roundRect(x + (w - textWidth) / 2, textY, textWidth, 32, 6);
+        DOM.ctx.fill();
+        DOM.ctx.fillStyle = color;
+        DOM.ctx.fillText(displayName, x + w / 2, textY + 8);
+
+        if (STATE.activeFaceName && STATE.activeFaceName === face.name) {
+          DOM.ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
+          DOM.ctx.fillRect(x, y, w, h);
+        }
+      }
+    }
+
+    function resizeCanvases() {
+      const rect = DOM.video.getBoundingClientRect();
+      DOM.canvas.width = rect.width;
+      DOM.canvas.height = rect.height;
+      DOM.ctx.lineWidth = 3;
+      DOM.ctx.font = "bold 14px Vazirmatn, system-ui, sans-serif";
+      DOM.ctx.textAlign = "center";
+      DOM.ctx.textBaseline = "top";
+      offscreenCanvas.width = DOM.video.videoWidth;
+      offscreenCanvas.height = DOM.video.videoHeight;
+    }
+
+    function getRenderedVideoMetrics() {
+      const vW = DOM.video.videoWidth, vH = DOM.video.videoHeight;
+      const cW = DOM.canvas.width, cH = DOM.canvas.height;
+      const scale = Math.max(cW / vW, cH / vH);
+      return { scale, offsetX: (cW - (vW * scale)) / 2, offsetY: (cH - (vH * scale)) / 2, vW };
+    }
+
+    function mapBoxToCanvas(box, metrics) {
+      const [top, right, bottom, left] = box;
+      const { scale, offsetX, offsetY, vW } = metrics;
+      const mLeft = vW - right; // Invert for mirrored video
+      const mRight = vW - left;
+      return { x: (mLeft * scale) + offsetX, y: (top * scale) + offsetY, w: (mRight - mLeft) * scale, h: (bottom - top) * scale };
+    }
+
+    function updateFps(timestamp) {
+      STATE.framesCount++;
+      if (timestamp - STATE.lastFpsTs > 1000) {
+        STATE.frontendFps = STATE.framesCount;
+        STATE.framesCount = 0;
+        STATE.lastFpsTs = timestamp;
+      }
+    }
+
+    function updateHud() {
+      DOM.hud.textContent = `FPS: ${STATE.frontendFps} | RTT: ${STATE.rtt}ms`;
+    }
+
+    // --- 8. INITIALIZATION ---
+
+    initCamera();
+
+  </script>
+</body>
+
+</html>
