@@ -21,6 +21,13 @@ export default function VoicePage() {
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState('عمومی')
   const [saveAsFaq, setSaveAsFaq] = useState(false)
+  const [qualityMode, setQualityMode] = useState(() => {
+    try {
+      return localStorage.getItem('voiceQualityMode') === 'fast' ? 'fast' : 'accurate'
+    } catch {
+      return 'accurate'
+    }
+  })
   const [progress, setProgress] = useState(null)
   const [model, setModel] = useState(null)
   const [modelBusy, setModelBusy] = useState(false)
@@ -31,6 +38,7 @@ export default function VoicePage() {
     if (!data) return
     setModel({
       name: data.name,
+      displayName: data.display_name || data.name,
       repo_id: data.repo_id,
       ready: !!data.ready,
       size_bytes: data.size_bytes,
@@ -163,6 +171,15 @@ export default function VoicePage() {
     }
   }
 
+  function setQuality(mode) {
+    setQualityMode(mode)
+    try {
+      localStorage.setItem('voiceQualityMode', mode)
+    } catch {
+      /* ignore */
+    }
+  }
+
   async function transcribe() {
     if (!file || busy) return
     if (!model?.ready) {
@@ -171,7 +188,11 @@ export default function VoicePage() {
     }
     setBusy(true)
     setError('')
-    setStatus('در حال تبدیل صوت به متن فارسی…')
+    setStatus(
+      qualityMode === 'accurate'
+        ? 'در حال تبدیل صوت به متن (حالت دقیق)…'
+        : 'در حال تبدیل صوت به متن (حالت سریع)…',
+    )
     setText('')
     setMeta(null)
     startPolling()
@@ -179,6 +200,7 @@ export default function VoicePage() {
     try {
       const form = new FormData()
       form.append('file', file)
+      form.append('quality', qualityMode)
       if (saveAsFaq) {
         form.append('save', '1')
         form.append('title', title.trim() || file.name)
@@ -202,6 +224,7 @@ export default function VoicePage() {
         language: data.language,
         filename: data.filename,
         saved: data.saved,
+        qualityMode: data.quality_mode || qualityMode,
       })
       setStatus(
         data.saved
@@ -238,7 +261,7 @@ export default function VoicePage() {
     (!model?.ready && (progress?.downloaded > 0 || model?.cached_bytes > 0))
   const dlDownloaded = progress?.downloaded || model?.cached_bytes || 0
   const dlTotal = progress?.total || model?.expected_bytes || 0
-  const percent = dlTotal > 0 ? Math.min(100, ((progress?.percent) || (dlDownloaded * 100) / dlTotal)) : 0
+  const percent = dlTotal > 0 ? Math.min(100, (dlDownloaded * 100) / dlTotal) : 0
   const canDownload = model?.can_download ?? (!model?.ready && !isDownloading && !isPausing)
   const canPause = model?.can_pause ?? isDownloading
   const canResume = model?.can_resume ?? (
@@ -266,7 +289,7 @@ export default function VoicePage() {
                 <p className="model-ready-line">
                   مدل آماده است:
                   {' '}
-                  <strong>Whisper {model.name}</strong>
+                  <strong>Whisper {model.displayName || model.name}</strong>
                 </p>
                 <p className="voice-meta">
                   حجم: {formatBytes(model.size_bytes || model.cached_bytes)}
@@ -280,7 +303,7 @@ export default function VoicePage() {
                   {model?.name ? (
                     <>
                       {' '}
-                      مدل هدف: <strong>Whisper {model.name}</strong>
+                      مدل هدف: <strong>Whisper {model.displayName || model.name}</strong>
                       {model.expected_bytes
                         ? ` (حدود ${formatBytes(model.expected_bytes)})`
                         : ''}
@@ -357,6 +380,33 @@ export default function VoicePage() {
               فایل صوتی فارسی را انتخاب کنید تا به متن UTF-8 تبدیل شود.
               فرمت‌ها: wav، mp3، m4a، ogg، flac، webm
             </p>
+
+            <div className="voice-quality">
+              <span className="voice-quality-label">کیفیت تبدیل:</span>
+              <div className="voice-quality-toggle" role="group" aria-label="کیفیت تبدیل">
+                <button
+                  type="button"
+                  className={`voice-quality-btn${qualityMode === 'fast' ? ' active' : ''}`}
+                  disabled={busy}
+                  onClick={() => setQuality('fast')}
+                >
+                  سریع
+                </button>
+                <button
+                  type="button"
+                  className={`voice-quality-btn${qualityMode === 'accurate' ? ' active' : ''}`}
+                  disabled={busy}
+                  onClick={() => setQuality('accurate')}
+                >
+                  دقیق
+                </button>
+              </div>
+              <p className="voice-quality-hint">
+                {qualityMode === 'accurate'
+                  ? 'دقت بالاتر — برای مصاحبه، جلسات و متن رسمی پیشنهاد می‌شود.'
+                  : 'سرعت بالاتر — برای یادداشت‌های کوتاه مناسب است.'}
+              </p>
+            </div>
 
             <input
               ref={inputRef}
@@ -454,6 +504,9 @@ export default function VoicePage() {
                   {meta.filename}
                   {meta.duration != null ? ` · ${meta.duration} ثانیه` : ''}
                   {meta.language ? ` · زبان: ${meta.language}` : ''}
+                  {meta.qualityMode
+                    ? ` · حالت: ${meta.qualityMode === 'accurate' ? 'دقیق' : 'سریع'}`
+                    : ''}
                 </p>
               )}
               <textarea

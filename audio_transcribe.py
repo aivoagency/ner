@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-_model = None
+_models: Dict[str, Any] = {}
 _model_lock = threading.Lock()
 _progress_lock = threading.Lock()
 _download_lock = threading.Lock()
@@ -27,9 +27,53 @@ _download_thread: Optional[threading.Thread] = None
 _download_proc: Optional[subprocess.Popen] = None
 _download_stop = threading.Event()
 _download_generation = 0
+_DOWNLOAD_STALL_SECONDS = 90
 
-# Default: large-v3-turbo — near large-v3 quality, faster / smaller download
-DEFAULT_MODEL_SIZE = 'large-v3-turbo'
+# Default: Whisper large-v3 — full model, best multilingual/Persian accuracy (~3 GB).
+# Not the 1.5 GB large-v3-turbo shortcut.
+DEFAULT_MODEL_SIZE = 'large-v3'
+
+MODEL_DISPLAY_NAMES = {
+    'large-v3': 'large-v3',
+    'large': 'large-v3',
+    'large-v3-turbo': 'large-v3-turbo',
+    'turbo': 'large-v3-turbo',
+    'distil-large-v3': 'distil-large-v3',
+    'distil-large-v3.5': 'distil-large-v3.5',
+}
+
+# Persian prompt nudges Whisper toward correct script and punctuation.
+PERSIAN_INITIAL_PROMPT = 'این یک متن فارسی است.'
+
+TRANSCRIBE_MODES = {
+    'fast': {
+        'label': 'سریع',
+        'beam_size': 1,
+        'best_of': 1,
+        'patience': 1.0,
+        'temperature': [0.0],
+        'initial_prompt': None,
+        'normalize_audio': False,
+        'vad_parameters': {
+            'min_silence_duration_ms': 300,
+            'speech_pad_ms': 200,
+        },
+    },
+    'accurate': {
+        'label': 'دقیق',
+        'beam_size': 5,
+        'best_of': 5,
+        'patience': 1.0,
+        'temperature': [0.0, 0.2, 0.4, 0.6],
+        'initial_prompt': PERSIAN_INITIAL_PROMPT,
+        'normalize_audio': True,
+        'vad_parameters': {
+            'min_silence_duration_ms': 500,
+            'speech_pad_ms': 400,
+        },
+    },
+}
+DEFAULT_TRANSCRIBE_MODE = 'accurate'
 
 # Approximate full download sizes (CTranslate2 / faster-whisper)
 MODEL_EXPECTED_BYTES = {
@@ -39,6 +83,8 @@ MODEL_EXPECTED_BYTES = {
     'medium': 1536 * 1024 * 1024,
     'large-v3': 3 * 1024 * 1024 * 1024,
     'large': 3 * 1024 * 1024 * 1024,
+    'distil-large-v3': 1600 * 1024 * 1024,
+    'distil-large-v3.5': 1600 * 1024 * 1024,
     'large-v3-turbo': 1620 * 1024 * 1024,
     'turbo': 1620 * 1024 * 1024,
 }
@@ -82,6 +128,111 @@ def _reset_progress(phase: str = 'idle', message: str = '') -> None:
     )
 
 
+def _download_pid_file() -> Path:
+    return Path(tempfile.gettempdir()) / 'ner_whisper_dl.pid'
+
+
+def _write_download_pid(pid: int) -> None:
+    try:
+        _download_pid_file().write_text(str(int(pid)), encoding='utf-8')
+    except OSError:
+        pass
+
+
+def _clear_download_pid() -> None:
+    try:
+        _download_pid_file().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _kill_pid(pid: int) -> None:
+    if pid <= 0:
+        return
+    try:
+        if os.name == 'nt':
+            subprocess.run(
+                ['taskkill', '/PID', str(pid), '/F', '/T'],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        else:
+            os.kill(pid, 15)
+    except OSError:
+        pass
+
+
+def _kill_orphan_download_procs() -> None:
+    """Kill stale Whisper download workers that lost their supervisor."""
+    pid_file = _download_pid_file()
+    if pid_file.exists():
+        try:
+            pid = int(pid_file.read_text(encoding='utf-8').strip())
+        except (OSError, ValueError):
+            pid = 0
+        current = os.getpid()
+        if pid and pid != current:
+            _kill_pid(pid)
+        _clear_download_pid()
+
+    if os.name != 'nt':
+        return
+    try:
+        out = subprocess.check_output(
+            [
+                'wmic', 'process', 'where',
+                "CommandLine like '%_subprocess_download%'",
+                'get', 'ProcessId',
+            ],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return
+    for line in out.splitlines():
+        line = line.strip()
+        if line.isdigit():
+            pid = int(line)
+            if pid != os.getpid():
+                _kill_pid(pid)
+
+
+def _terminate_proc(proc: Optional[subprocess.Popen]) -> None:
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
+    except OSError:
+        pass
+
+
+def _normalize_transcribe_mode(mode: Optional[str]) -> str:
+    key = (mode or DEFAULT_TRANSCRIBE_MODE).strip().lower()
+    if key in TRANSCRIBE_MODES:
+        return key
+    if key in ('speed', 'quick', 'fastest'):
+        return 'fast'
+    if key in ('quality', 'precise', 'precision', 'accurate'):
+        return 'accurate'
+    return DEFAULT_TRANSCRIBE_MODE
+
+
+def _transcribe_settings(mode: Optional[str] = None) -> Dict[str, Any]:
+    return dict(TRANSCRIBE_MODES[_normalize_transcribe_mode(mode)])
+
+
 def _repo_id(model_size: str) -> str:
     from faster_whisper.utils import _MODELS
 
@@ -100,20 +251,53 @@ def _cache_dir(model_size: str) -> Path:
 
 
 def _cache_downloaded_bytes(model_size: str) -> int:
-    """Sum completed blob bytes (include .incomplete partials)."""
+    """Sum unique on-disk bytes for this model (blobs, .incomplete, snapshots)."""
     root = _cache_dir(model_size)
-    blobs = root / 'blobs'
-    if not blobs.is_dir():
+    if not root.is_dir():
         return 0
+
     total = 0
-    for p in blobs.iterdir():
+    seen: set[str] = set()
+    for p in root.rglob('*'):
         if not p.is_file():
             continue
+        try:
+            real = str(p.resolve())
+        except OSError:
+            real = str(p)
+        if real in seen:
+            continue
+        seen.add(real)
         try:
             total += p.stat().st_size
         except OSError:
             continue
     return total
+
+
+def _progress_percent(downloaded: int, total: int) -> float:
+    if total <= 0:
+        return 0.0
+    return round(min(100.0, int(downloaded or 0) * 100.0 / total), 1)
+
+
+def _sanitize_download_message(message: str, model_size: str, phase: str) -> str:
+    msg = (message or '').strip()
+    if not msg:
+        return msg
+    lower = msg.lower()
+    if (
+        'incomplete total' in lower
+        or lower.startswith('downloading')
+        or lower.startswith('fetching')
+        or 'huggingface' in lower
+    ):
+        if phase == 'paused':
+            return 'دانلود متوقف شد — می‌توانید ادامه دهید'
+        if phase == 'error':
+            return msg
+        return f'در حال دانلود مدل Whisper ({model_size})…'
+    return msg
 
 
 def _disk_free_bytes(path: Path) -> int:
@@ -203,6 +387,14 @@ def get_model_status(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]:
     prog = get_download_progress()
     phase = prog.get('phase') or 'idle'
     message = prog.get('message') or ''
+    if (
+        not ready
+        and cached > 0
+        and phase == 'idle'
+        and not (_thread_alive() or _proc_alive())
+    ):
+        phase = 'paused'
+        message = 'دانلود ناقص است — برای ادامه دکمه «ادامه» را بزنید'
     if ready and phase not in ('downloading', 'paused', 'pausing', 'loading', 'transcribing'):
         phase = 'ready'
 
@@ -235,6 +427,12 @@ def get_model_status(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]:
     if downloading or phase in ('paused', 'pausing', 'downloading'):
         downloaded = max(downloaded, cached)
 
+    total = int(prog.get('total') or expected or 0)
+    if expected > 0:
+        total = expected
+    percent = _progress_percent(downloaded, total)
+    message = _sanitize_download_message(message, model_size, phase)
+
     # Resume is allowed while pausing too — start_model_download kills the worker and restarts.
     can_resume = (
         (not ready)
@@ -247,6 +445,7 @@ def get_model_status(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]:
 
     return {
         'name': model_size,
+        'display_name': MODEL_DISPLAY_NAMES.get(model_size, model_size),
         'repo_id': _repo_id(model_size),
         'ready': ready,
         'size_bytes': int(size_bytes or 0),
@@ -254,8 +453,8 @@ def get_model_status(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]:
         'cached_bytes': int(cached or 0),
         'phase': phase,
         'downloaded': int(downloaded or 0),
-        'total': int(prog.get('total') or expected or 0),
-        'percent': float(prog.get('percent') or 0),
+        'total': total,
+        'percent': percent,
         'message': message,
         'can_download': not ready and not downloading and not stopping,
         'can_pause': downloading,
@@ -282,15 +481,17 @@ def _make_bytes_progress_tqdm(progress_path: Path, model_size: str, expected: in
 
         def _write_progress(self):
             cached = _cache_downloaded_bytes(model_size)
-            n = int(getattr(self, 'n', 0) or 0)
+            n = int(float(getattr(self, 'n', 0) or 0))
             downloaded = max(cached, n)
             total = expected or int(getattr(self, 'total', 0) or 0) or cached
+            if expected > 0:
+                total = expected
             payload = {
                 'phase': 'downloading',
                 'downloaded': downloaded,
                 'total': total,
-                'message': getattr(self, '_progress_desc', None)
-                or f'در حال دانلود مدل Whisper ({model_size})…',
+                'percent': _progress_percent(downloaded, total),
+                'message': f'در حال دانلود مدل Whisper ({model_size})…',
             }
             try:
                 progress_path.write_text(
@@ -302,10 +503,10 @@ def _make_bytes_progress_tqdm(progress_path: Path, model_size: str, expected: in
 
         def update(self, n=1):
             try:
-                amount = 1 if n is None else int(n)
+                amount = 0.0 if n is None else float(n)
             except (TypeError, ValueError):
-                amount = 0
-            self.n = int(self.n or 0) + amount
+                amount = 0.0
+            self.n = float(getattr(self, 'n', 0) or 0) + amount
             self._write_progress()
             return True
 
@@ -330,6 +531,10 @@ def _make_bytes_progress_tqdm(progress_path: Path, model_size: str, expected: in
 def _subprocess_download(model_size: str, progress_path: str) -> int:
     """Child-process entry: download model and write progress JSON."""
     import faster_whisper.utils as fw_utils
+
+    # XET downloads can hang indefinitely on some networks; plain HTTP is more reliable.
+    os.environ['HF_HUB_DISABLE_XET'] = '1'
+    _write_download_pid(os.getpid())
 
     path = Path(progress_path)
     expected = int(MODEL_EXPECTED_BYTES.get(model_size) or 0)
@@ -395,27 +600,14 @@ def _subprocess_download(model_size: str, progress_path: str) -> int:
         return 1
     finally:
         fw_utils.disabled_tqdm = original_tqdm
+        _clear_download_pid()
 
 
 def _kill_download_proc() -> None:
     global _download_proc
-    p = _download_proc
-    if p is None:
-        return
-    try:
-        if p.poll() is None:
-            p.terminate()
-            try:
-                p.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                try:
-                    p.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    pass
-    except OSError:
-        pass
+    _terminate_proc(_download_proc)
     _download_proc = None
+    _kill_orphan_download_procs()
 
 
 def _read_progress_file(path: Path) -> Optional[Dict[str, Any]]:
@@ -470,7 +662,12 @@ def _run_download(model_size: str, generation: int) -> None:
         pass
 
     paused = False
+    proc: Optional[subprocess.Popen] = None
+    last_bytes = cached
+    last_change = time.time()
     try:
+        _kill_orphan_download_procs()
+
         cmd = [
             sys.executable,
             '-c',
@@ -481,18 +678,25 @@ def _run_download(model_size: str, generation: int) -> None:
             model_size,
             str(progress_file),
         ]
+        child_env = os.environ.copy()
+        child_env['HF_HUB_DISABLE_XET'] = '1'
         proc = subprocess.Popen(
             cmd,
             cwd=str(Path(__file__).resolve().parent),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
+            env=child_env,
         )
         _download_proc = proc
+        _write_download_pid(proc.pid)
 
         while True:
             if generation != _download_generation:
-                # Superseded by a newer start/resume — stop this supervisor
-                _kill_download_proc()
+                # Kill only this worker — not a newer download started meanwhile.
+                _terminate_proc(proc)
+                if _download_proc is proc:
+                    _download_proc = None
+                _clear_download_pid()
                 return
 
             if _download_stop.is_set():
@@ -503,17 +707,46 @@ def _run_download(model_size: str, generation: int) -> None:
                     total=expected or cached,
                     message='در حال توقف دانلود…',
                 )
-                _kill_download_proc()
+                _terminate_proc(proc)
+                if _download_proc is proc:
+                    _download_proc = None
+                _clear_download_pid()
                 _mark_paused(model_size, expected)
                 return
 
             code = proc.poll()
             data = _read_progress_file(progress_file)
             cached_now = _cache_downloaded_bytes(model_size)
+            if cached_now > last_bytes:
+                last_bytes = cached_now
+                last_change = time.time()
+            elif (
+                code is None
+                and not is_model_ready(model_size)
+                and (time.time() - last_change) >= _DOWNLOAD_STALL_SECONDS
+            ):
+                _terminate_proc(proc)
+                if _download_proc is proc:
+                    _download_proc = None
+                _clear_download_pid()
+                _set_progress(
+                    phase='error',
+                    downloaded=cached_now,
+                    total=expected,
+                    message=(
+                        'دانلود متوقف شد (بدون پیشرفت). '
+                        'دکمه «ادامه» را بزنید تا از همان نقطه ادامه یابد.'
+                    ),
+                )
+                return
             if data:
                 downloaded = max(int(data.get('downloaded') or 0), cached_now)
-                total = int(data.get('total') or expected or downloaded)
-                msg = data.get('message') or f'در حال دانلود مدل Whisper ({model_size})…'
+                total = expected or int(data.get('total') or downloaded)
+                msg = _sanitize_download_message(
+                    data.get('message') or f'در حال دانلود مدل Whisper ({model_size})…',
+                    model_size,
+                    data.get('phase') or 'downloading',
+                )
                 phase = data.get('phase') or 'downloading'
                 if phase in ('ready', 'error'):
                     _set_progress(
@@ -586,8 +819,11 @@ def _run_download(model_size: str, generation: int) -> None:
         else:
             _set_progress(phase='error', message=f'خطا در دانلود: {exc}')
     finally:
-        if generation == _download_generation:
+        if proc is not None and proc.poll() is None:
+            _terminate_proc(proc)
+        if generation == _download_generation and (_download_proc is proc or proc is None):
             _download_proc = None
+        _clear_download_pid()
         try:
             if progress_file.exists():
                 progress_file.unlink()
@@ -622,6 +858,8 @@ def start_model_download(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]
         return get_model_status(model_size)
 
     with _download_lock:
+        _kill_orphan_download_procs()
+
         # Active download already running (not pausing)
         if (_thread_alive() or _proc_alive()) and not _download_stop.is_set():
             return get_model_status(model_size)
@@ -699,10 +937,11 @@ def resume_model_download(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any
 
 
 def _get_model(model_size: str = DEFAULT_MODEL_SIZE):
-    global _model
+    global _models
     with _model_lock:
-        if _model is not None:
-            return _model
+        cached = _models.get(model_size)
+        if cached is not None:
+            return cached
         try:
             from faster_whisper import WhisperModel
         except ImportError as exc:
@@ -716,17 +955,20 @@ def _get_model(model_size: str = DEFAULT_MODEL_SIZE):
             )
 
         _set_progress(phase='loading', message='در حال بارگذاری مدل…')
-        _model = WhisperModel(
+        # int8 on CPU is a practical balance; accuracy comes mainly from beam search + clean audio.
+        loaded = WhisperModel(
             model_size,
             device='cpu',
             compute_type='int8',
+            cpu_threads=min(8, os.cpu_count() or 4),
             local_files_only=True,
         )
+        _models[model_size] = loaded
         _set_progress(phase='ready', message=f'مدل {model_size} بارگذاری شد')
-        return _model
+        return loaded
 
 
-def _to_wav(data: bytes, suffix: str) -> Path:
+def _to_wav(data: bytes, suffix: str, *, normalize_audio: bool = True) -> Path:
     """Convert uploaded audio bytes to a temporary WAV path via pydub/ffmpeg if needed."""
     tmp = Path(tempfile.mkdtemp(prefix='ner_audio_'))
     src = tmp / f'input{suffix}'
@@ -752,8 +994,15 @@ def _to_wav(data: bytes, suffix: str) -> Path:
         fmt = 'wav'
 
     audio = AudioSegment.from_file(str(src), format=fmt)
+    # Whisper expects 16 kHz mono PCM — clean input improves word accuracy a lot.
+    audio = audio.set_channels(1).set_frame_rate(16000)
+    if normalize_audio:
+        try:
+            audio = audio.normalize()
+        except Exception:
+            pass
     wav_path = tmp / 'converted.wav'
-    audio.export(str(wav_path), format='wav')
+    audio.export(str(wav_path), format='wav', parameters=['-ac', '1', '-ar', '16000'])
     return wav_path
 
 
@@ -761,10 +1010,12 @@ def transcribe_audio(
     data: bytes,
     filename: str = 'audio.wav',
     model_size: str = DEFAULT_MODEL_SIZE,
+    quality_mode: str = DEFAULT_TRANSCRIBE_MODE,
 ) -> Dict:
     """
     Transcribe audio to Persian text (UTF-8).
-    Returns { text, language, duration, segments }
+    quality_mode: 'fast' | 'accurate'
+    Returns { text, language, duration, segments, quality_mode }
     """
     suffix = Path(filename).suffix.lower() or '.wav'
     allowed = {
@@ -783,22 +1034,48 @@ def transcribe_audio(
             f'مدل Whisper ({model_size}) دانلود نشده است. ابتدا مدل را دانلود کنید.'
         )
 
+    mode = _normalize_transcribe_mode(quality_mode)
+    settings = _transcribe_settings(mode)
+
     _set_progress(phase='loading', message='آماده‌سازی…')
     wav_path: Optional[Path] = None
     tmp_dir: Optional[Path] = None
     try:
-        wav_path = _to_wav(data, suffix)
+        wav_path = _to_wav(
+            data,
+            suffix,
+            normalize_audio=bool(settings.get('normalize_audio')),
+        )
         tmp_dir = wav_path.parent
 
         model = _get_model(model_size)
-        _set_progress(phase='transcribing', message='در حال تبدیل صوت به متن…')
-
-        segments_iter, info = model.transcribe(
-            str(wav_path),
-            language='fa',
-            vad_filter=True,
-            beam_size=1,
+        _set_progress(
+            phase='transcribing',
+            message=(
+                'در حال تبدیل صوت به متن (حالت دقیق)…'
+                if mode == 'accurate'
+                else 'در حال تبدیل صوت به متن (حالت سریع)…'
+            ),
         )
+
+        transcribe_kwargs: Dict[str, Any] = {
+            'language': 'fa',
+            'task': 'transcribe',
+            'vad_filter': True,
+            'vad_parameters': settings.get('vad_parameters') or {},
+            'beam_size': int(settings.get('beam_size') or 5),
+            'best_of': int(settings.get('best_of') or 5),
+            'patience': float(settings.get('patience') or 1.0),
+            'temperature': settings.get('temperature') or [0.0],
+            'condition_on_previous_text': True,
+            'compression_ratio_threshold': 2.4,
+            'log_prob_threshold': -1.0,
+            'no_speech_threshold': 0.6,
+        }
+        if settings.get('initial_prompt'):
+            transcribe_kwargs['initial_prompt'] = settings['initial_prompt']
+
+        segments_iter, info = model.transcribe(str(wav_path), **transcribe_kwargs)
 
         parts = []
         segs = []
@@ -822,6 +1099,7 @@ def transcribe_audio(
             'language': getattr(info, 'language', 'fa') or 'fa',
             'duration': round(float(getattr(info, 'duration', 0) or 0), 2),
             'segments': segs,
+            'quality_mode': mode,
         }
     except Exception:
         _set_progress(phase='error', message='خطا در تبدیل')

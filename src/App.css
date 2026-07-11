@@ -933,6 +933,58 @@ body {
   cursor: pointer;
 }
 
+.voice-quality {
+  margin-bottom: 16px;
+}
+
+.voice-quality-label {
+  display: block;
+  font-size: 13px;
+  color: #cfcfcf;
+  margin-bottom: 8px;
+}
+
+.voice-quality-toggle {
+  display: inline-flex;
+  gap: 0;
+  padding: 3px;
+  border-radius: 10px;
+  background: #2a2a2a;
+  border: 1px solid #3a3a3a;
+}
+
+.voice-quality-btn {
+  border: none;
+  background: transparent;
+  color: #b4b4b4;
+  font-size: 13px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.voice-quality-btn:hover:not(:disabled) {
+  color: #fff;
+}
+
+.voice-quality-btn.active {
+  background: #10a37f;
+  color: #fff;
+}
+
+.voice-quality-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.voice-quality-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #8a8a8a;
+  line-height: 1.5;
+}
+
 .voice-faq-fields {
   display: flex;
   flex-direction: column;

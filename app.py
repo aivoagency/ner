@@ -429,16 +429,19 @@ def upload_image():
 @app.route('/api/transcribe/progress', methods=['GET'])
 def transcribe_progress():
     """Live Whisper model download / transcription progress for the voice page."""
-    from audio_transcribe import get_download_progress, get_model_status
+    from audio_transcribe import get_download_progress, get_model_status, _progress_percent
 
     p = get_download_progress()
     status = get_model_status()
+    downloaded = int(status.get('downloaded') or p.get('downloaded') or 0)
+    total = int(status.get('total') or p.get('total') or status.get('expected_bytes') or 0)
+
     return jsonify({
         'success': True,
         'phase': status.get('phase') or p.get('phase') or 'idle',
-        'downloaded': int(status.get('downloaded') or p.get('downloaded') or 0),
-        'total': int(status.get('total') or p.get('total') or 0),
-        'percent': float(status.get('percent') or p.get('percent') or 0),
+        'downloaded': downloaded,
+        'total': total,
+        'percent': _progress_percent(downloaded, total),
         'message': status.get('message') or p.get('message') or '',
         'model': status,
     })
@@ -508,8 +511,16 @@ def transcribe_audio():
         return jsonify({'success': False, 'message': 'حجم فایل بیش از ۴۰ مگابایت است'}), 400
 
     try:
-        from audio_transcribe import DEFAULT_MODEL_SIZE
-        result = do_transcribe(data, filename=filename, model_size=DEFAULT_MODEL_SIZE)
+        from audio_transcribe import DEFAULT_MODEL_SIZE, DEFAULT_TRANSCRIBE_MODE, _normalize_transcribe_mode
+        quality_mode = _normalize_transcribe_mode(
+            request.form.get('quality') or request.form.get('quality_mode') or DEFAULT_TRANSCRIBE_MODE
+        )
+        result = do_transcribe(
+            data,
+            filename=filename,
+            model_size=DEFAULT_MODEL_SIZE,
+            quality_mode=quality_mode,
+        )
     except RuntimeError as e:
         return jsonify({'success': False, 'message': str(e)}), 500
     except ValueError as e:
@@ -549,6 +560,7 @@ def transcribe_audio():
         'language': result.get('language') or 'fa',
         'duration': result.get('duration'),
         'segments': result.get('segments') or [],
+        'quality_mode': result.get('quality_mode') or quality_mode,
         'filename': filename,
         'saved': bool(saved and saved.get('success')),
         'faq': saved if saved and saved.get('success') else None,
