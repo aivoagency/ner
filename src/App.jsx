@@ -800,6 +800,12 @@ export default function App() {
             <Link className="nav-link" to="/voice">
               صوت به متن
             </Link>
+            <Link className="nav-link" to="/remove-bg">
+              حذف پس‌زمینه
+            </Link>
+            <Link className="nav-link" to="/cv-rate">
+              امتیاز CV
+            </Link>
           </nav>
         </header>
 

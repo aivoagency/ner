@@ -5,7 +5,7 @@ Chat can filter NER by category.
 
 from datetime import datetime
 
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, Response
 from flask_cors import CORS
 from ner_qa_system_fa import NERSystemFA
 
@@ -424,6 +424,117 @@ def upload_image():
         'saved': bool(saved and saved.get('success')),
         'faq': saved if saved and saved.get('success') else None,
     })
+
+
+@app.route('/api/remove-background', methods=['POST'])
+def remove_background_route():
+    """Upload an image, remove background, compress, and return PNG and/or WebP."""
+    import base64
+
+    from background_remove import DEFAULT_WEBP_QUALITY, process_image, remove_background
+
+    if 'file' not in request.files:
+        return jsonify({'success': False, 'message': 'فایل تصویر ارسال نشده'}), 400
+
+    f = request.files['file']
+    if not f or not f.filename:
+        return jsonify({'success': False, 'message': 'نام فایل نامعتبر است'}), 400
+
+    filename = f.filename
+    lower = filename.lower()
+    allowed = ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tif', '.tiff')
+    if not lower.endswith(allowed):
+        return jsonify({
+            'success': False,
+            'message': 'فرمت تصویر مجاز: png, jpg, jpeg, webp, gif, bmp, tiff',
+        }), 400
+
+    data = f.read()
+    if not data:
+        return jsonify({'success': False, 'message': 'فایل خالی است'}), 400
+
+    if len(data) > 15 * 1024 * 1024:
+        return jsonify({'success': False, 'message': 'حجم فایل بیش از ۱۵ مگابایت است'}), 400
+
+    output_format = (request.form.get('format') or 'both').strip().lower()
+    if output_format not in ('png', 'webp', 'both'):
+        return jsonify({
+            'success': False,
+            'message': 'فرمت خروجی مجاز: png، webp، both',
+        }), 400
+
+    try:
+        quality = int(request.form.get('quality') or DEFAULT_WEBP_QUALITY)
+    except ValueError:
+        return jsonify({'success': False, 'message': 'کیفیت WebP باید عدد باشد'}), 400
+    quality = max(1, min(100, quality))
+
+    stem = filename.rsplit('.', 1)[0] or 'image'
+
+    try:
+        if output_format == 'png':
+            png_bytes = remove_background(data)
+            return Response(
+                png_bytes,
+                mimetype='image/png',
+                headers={'Content-Disposition': f'attachment; filename="{stem}_nobg.png"'},
+            )
+
+        png_bytes, webp_bytes = process_image(data, quality=quality)
+
+        if output_format == 'webp':
+            return Response(
+                webp_bytes,
+                mimetype='image/webp',
+                headers={'Content-Disposition': f'attachment; filename="{stem}_nobg.webp"'},
+            )
+
+        return jsonify({
+            'success': True,
+            'filename': filename,
+            'quality': quality,
+            'png': {
+                'filename': f'{stem}_nobg.png',
+                'size': len(png_bytes),
+                'data': base64.b64encode(png_bytes).decode('ascii'),
+            },
+            'webp': {
+                'filename': f'{stem}_nobg.webp',
+                'size': len(webp_bytes),
+                'data': base64.b64encode(webp_bytes).decode('ascii'),
+            },
+        })
+    except RuntimeError as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'خطا در پردازش تصویر: {e}'}), 400
+
+
+@app.route('/api/cv/rate', methods=['POST'])
+def cv_rate():
+    """Compare a CV JSON payload against job KPI criteria and return 0-100 rank."""
+    from cv_rate import rate_cv
+
+    body = request.get_json(silent=True) or {}
+    cv_payload = body.get('cv')
+    job_kpi = body.get('job_kpi') or body.get('kpi')
+
+    if cv_payload is None:
+        return jsonify({'success': False, 'message': 'داده رزومه (cv) ارسال نشده'}), 400
+    if not job_kpi:
+        return jsonify({'success': False, 'message': 'معیارهای شغلی (job_kpi) ارسال نشده'}), 400
+
+    try:
+        result = rate_cv(cv_payload, job_kpi)
+        return jsonify(result)
+    except RuntimeError as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'خطا در ارزیابی رزومه: {e}'}), 400
 
 
 @app.route('/api/transcribe/progress', methods=['GET'])
