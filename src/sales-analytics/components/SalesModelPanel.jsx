@@ -2,7 +2,9 @@ import {
   confidenceLabel,
   formatInsightText,
   formatPeriodLabel,
+  fmtCurrency,
   fmtNum,
+  fmtPercent,
   methodLabel,
 } from '../formatters.js'
 
@@ -39,6 +41,12 @@ export default function SalesModelPanel({ model }) {
           <>
             {model.libraries?.length > 0 && ' · '}
             <strong>R²</strong> = {revenue.r2}
+          </>
+        )}
+        {revenue.mape != null && (
+          <>
+            {' · '}
+            <strong>MAPE (backtest):</strong> {fmtPercent(revenue.mape)}
           </>
         )}
         {revenue.confidence && (

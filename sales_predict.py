@@ -1,5 +1,6 @@
 """
-Sales prediction from order JSON — pandas aggregation + sklearn linear trend.
+Sales prediction from order JSON — auto-selected time-series models
+(ETS / Prophet / weighted trend) with backtesting.
 """
 
 from __future__ import annotations
@@ -27,14 +28,32 @@ except ImportError:
     jdatetime = None
 
 
+try:
+    from statsmodels.tsa.holtwinters import ExponentialSmoothing
+except ImportError:
+    ExponentialSmoothing = None
+
+try:
+    from prophet import Prophet
+except ImportError:
+    Prophet = None
+
+
 HORIZON_DAYS = {'3months': 92, '1year': 365}
 MIN_POINTS_MONTHLY = 2
 MIN_POINTS_DAILY = 7
+MIN_ETS_POINTS = 6
+MIN_SEASONAL_POINTS = 12
+MIN_PROPHET_POINTS = 12
+BACKTEST_HOLDOUT = 3
 
 METHOD_LABELS = {
-    'weighted_trend': 'روند وزن‌دار ماه‌های اخیر (بدون فصلی سال‌به‌سال)',
+    'weighted_trend': 'روند وزن‌دار ماه‌های اخیر',
     'linear_regression': 'رگرسیون خطی (scikit-learn LinearRegression)',
     'mean': 'میانگین ماهانه (Fallback)',
+    'ets': 'Holt-Winters / ETS (statsmodels)',
+    'prophet': 'Prophet (Meta)',
+    'auto': 'انتخاب خودکار (Backtest MAPE)',
 }
 
 JALALI_MONTHS = (
@@ -147,24 +166,36 @@ def _method_label(method: str) -> str:
     return METHOD_LABELS.get(method, method or 'نامشخص')
 
 
-def _method_description(method: str, r2: Optional[float], months_used: Optional[int] = None) -> str:
-    if method == 'weighted_trend':
+def _method_description(
+    method: str,
+    r2: Optional[float] = None,
+    months_used: Optional[int] = None,
+    mape: Optional[float] = None,
+) -> str:
+    if method == 'ets':
         base = (
-            'پیش‌بینی از چند ماه اخیر موجود محاسبه می‌شود؛ ماه‌های بدون فروش (مثل فوریه) '
-            'نادیده گرفته می‌شوند و وابستگی «هر خرداد = خرداد سال قبل» فرض نمی‌شود. '
-            'ماه‌های نزدیک‌تر به امروز وزن بیشتری دارند و روند خطی روی تقویم واقعی برازش داده می‌شود.'
+            'پیش‌بینی با Holt-Winters (Exponential Smoothing) از statsmodels — '
+            'روند و در صورت ≥۱۲ ماه داده، فصلی‌سازی ماهانه.'
         )
-        if months_used:
-            base += f' تعداد ماه‌های دارای داده: {months_used}.'
-        if r2 is not None:
-            base += f' ضریب تعیین (R²) = {r2:.2f}.'
-        return base
-    if method == 'linear_regression':
-        base = 'روند فروش ماهانه با رگرسیون خطی scikit-learn برازش داده می‌شود و ماه‌های آینده از امتداد همان خط تخمین زده می‌شوند.'
-        if r2 is not None:
-            base += f' ضریب تعیین (R²) = {r2:.2f}.'
-        return base
-    return 'به‌دلیل کمبود داده ماهانه، میانگین وزن‌دار ماه‌های موجود برای پیش‌بینی استفاده شده است.'
+    elif method == 'prophet':
+        base = 'پیش‌بینی با Prophet — روند + فصلی‌سازی برای داده فروش پراکنده.'
+    elif method == 'weighted_trend':
+        base = (
+            'روند خطی وزن‌دار روی ماه‌های دارای فروش؛ ماه‌های بدون فروش نادیده گرفته می‌شوند.'
+        )
+    elif method == 'linear_regression':
+        base = 'رگرسیون خطی scikit-learn روی روند ماهانه.'
+    elif method == 'mean':
+        base = 'میانگین وزن‌دار ماه‌های موجود (داده کم).'
+    else:
+        base = 'بهترین مدل با backtest MAPE روی داده تاریخی انتخاب شده است.'
+    if months_used:
+        base += f' تعداد ماه‌های مبنا: {months_used}.'
+    if mape is not None:
+        base += f' خطای backtest (MAPE): {mape:.1f}٪.'
+    if r2 is not None:
+        base += f' R² = {r2:.2f}.'
+    return base
 
 
 def _require_libs() -> None:
@@ -363,6 +394,324 @@ def _forecast_bounds(y: np.ndarray, weights: np.ndarray) -> dict:
     }
 
 
+def _mape(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+    y_true = np.asarray(y_true, dtype=float)
+    y_pred = np.asarray(y_pred, dtype=float)
+    mask = y_true > 0
+    if not mask.any():
+        return float('inf')
+    return float(np.mean(np.abs((y_true[mask] - y_pred[mask]) / y_true[mask])) * 100.0)
+
+
+def _confidence_from_metrics(mape: Optional[float], n: int, r2: Optional[float] = None) -> str:
+    if mape is not None and mape < 15 and n >= 6:
+        return 'high'
+    if mape is not None and mape < 30 and n >= 4:
+        return 'medium'
+    if r2 is not None and r2 >= 0.6 and n >= 4:
+        return 'high'
+    if r2 is not None and r2 >= 0.3:
+        return 'medium'
+    return 'low'
+
+
+def _fit_ets(y: np.ndarray, seasonal: bool):
+    if ExponentialSmoothing is None or len(y) < MIN_ETS_POINTS:
+        return None
+    try:
+        use_seasonal = seasonal and len(y) >= MIN_SEASONAL_POINTS
+        model = ExponentialSmoothing(
+            y,
+            trend='add',
+            seasonal='add' if use_seasonal else None,
+            seasonal_periods=12 if use_seasonal else None,
+            initialization_method='estimated',
+        )
+        return model.fit(optimized=True, use_brute=True)
+    except Exception:
+        try:
+            model = ExponentialSmoothing(y, trend='add', seasonal=None, initialization_method='estimated')
+            return model.fit(optimized=True)
+        except Exception:
+            return None
+
+
+def _ets_predict(fit, steps: int) -> Tuple[np.ndarray, float]:
+    preds = np.asarray(fit.forecast(steps), dtype=float)
+    resid = np.asarray(getattr(fit, 'resid', []) or [], dtype=float)
+    std = float(np.std(resid)) if len(resid) > 1 else float(np.std(resid) * 0.15) if len(resid) else 0.0
+    if std <= 0 and len(resid):
+        std = float(np.mean(np.abs(resid)))
+    return preds, std
+
+
+def _fit_prophet(periods: List[str], y: np.ndarray):
+    if Prophet is None or len(y) < MIN_PROPHET_POINTS:
+        return None
+    try:
+        ds = pd.DataFrame({
+            'ds': pd.to_datetime([f'{p}-15' if len(p) == 7 else p for p in periods]),
+            'y': y.astype(float),
+        })
+        m = Prophet(
+            yearly_seasonality=len(y) >= MIN_SEASONAL_POINTS,
+            weekly_seasonality=False,
+            daily_seasonality=False,
+            interval_width=0.8,
+        )
+        m.fit(ds)
+        return m, ds
+    except Exception:
+        return None
+
+
+def _prophet_predict(model, ds: pd.DataFrame, horizon: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    future = model.make_future_dataframe(periods=horizon, freq='MS')
+    fc = model.predict(future)
+    tail = fc.tail(horizon)
+    return (
+        tail['yhat'].astype(float).values,
+        tail['yhat_lower'].astype(float).values,
+        tail['yhat_upper'].astype(float).values,
+    )
+
+
+def _build_forecast_rows(
+    periods: List[str],
+    preds: np.ndarray,
+    horizon_months: int,
+    period_col: str,
+    add_period_fn,
+    lower: Optional[np.ndarray] = None,
+    upper: Optional[np.ndarray] = None,
+    bounds: Optional[dict] = None,
+    round_int: bool = False,
+) -> List[dict]:
+    last_period = periods[-1]
+    rows = []
+    prev_pred = bounds['last_val'] if bounds else float(preds[0]) if len(preds) else 0.0
+    for step in range(1, horizon_months + 1):
+        idx = step - 1
+        pred = float(preds[idx]) if idx < len(preds) else prev_pred
+        if bounds:
+            pred = max(pred, prev_pred * 0.88)
+            pred = max(pred, bounds['floor'])
+            pred = min(pred, bounds['ceiling'])
+            pred = max(0.0, pred)
+            prev_pred = pred
+        lo = float(lower[idx]) if lower is not None and idx < len(lower) else pred * 0.85
+        hi = float(upper[idx]) if upper is not None and idx < len(upper) else pred * 1.15
+        lo = max(0.0, min(lo, pred))
+        hi = max(pred, hi)
+        val = round(pred) if round_int else round(pred, 0)
+        rows.append({
+            'month': _advance_period(last_period, step, period_col, add_period_fn),
+            'value': val,
+            'lower': round(lo) if round_int else round(lo, 0),
+            'upper': round(hi) if round_int else round(hi, 0),
+            'type': 'forecast',
+        })
+    return rows
+
+
+def _forecast_weighted_trend(
+    periods: List[str],
+    y: np.ndarray,
+    horizon_months: int,
+    period_col: str,
+    add_period_fn,
+    round_int: bool = False,
+) -> Tuple[List[dict], dict]:
+    n = len(y)
+    weights = np.exp(np.linspace(-1.2, 0.0, n))
+    last_period = periods[-1]
+    last_index = _period_to_index(last_period, period_col)
+
+    if n < MIN_POINTS_MONTHLY:
+        avg = _weighted_recent_mean(y, weights, last_n=n)
+        forecasts = _build_forecast_rows(
+            periods, np.full(horizon_months, avg), horizon_months, period_col, add_period_fn,
+            round_int=round_int,
+        )
+        return forecasts, {
+            'method': 'mean',
+            'confidence': 'low',
+            'r2': None,
+            'mape': None,
+            'reason': f'فقط {n} ماه داده — میانگین وزن‌دار ({_fmt_jalali_periods(periods, period_col)}).',
+        }
+
+    X = np.array([_period_to_index(p, period_col) for p in periods], dtype=float).reshape(-1, 1)
+    model = LinearRegression()
+    model.fit(X, y, sample_weight=weights)
+    r2 = float(model.score(X, y, sample_weight=weights)) if n > 1 else 0.0
+    bounds = _forecast_bounds(y, weights)
+    preds = []
+    std = float(np.std(y - model.predict(X))) if n > 1 else 0.0
+    prev_pred = bounds['last_val']
+    for step in range(1, horizon_months + 1):
+        trend_raw = float(model.predict(np.array([[last_index + step]], dtype=float))[0])
+        blend = (0.55 * trend_raw + 0.45 * bounds['recent_avg']) if n >= 3 else trend_raw
+        if blend < 0:
+            pred = max(bounds['last_val'] * (0.94 ** step), bounds['recent_avg'] * 0.65)
+        else:
+            pred = blend
+        pred = max(pred, prev_pred * 0.88)
+        prev_pred = pred
+        pred = max(bounds['floor'], min(bounds['ceiling'], max(0.0, pred)))
+        preds.append(pred)
+    preds_arr = np.array(preds)
+    lower = preds_arr - 1.96 * std
+    upper = preds_arr + 1.96 * std
+    forecasts = _build_forecast_rows(
+        periods, preds_arr, horizon_months, period_col, add_period_fn,
+        lower=lower, upper=upper, bounds=bounds, round_int=round_int,
+    )
+    trend = 'صعودی' if model.coef_[0] > 0 else ('نزولی' if model.coef_[0] < 0 else 'ثابت')
+    return forecasts, {
+        'method': 'weighted_trend',
+        'r2': round(r2, 3),
+        'mape': None,
+        'confidence': _confidence_from_metrics(None, n, r2),
+        'reason': (
+            f'روند {trend} از {n} ماه ({_fmt_jalali_periods(periods[-4:], period_col)}) — R²={r2:.2f}.'
+        ),
+        'floor': round(bounds['floor'], 0),
+    }
+
+
+def _forecast_ets(
+    periods: List[str],
+    y: np.ndarray,
+    horizon_months: int,
+    period_col: str,
+    add_period_fn,
+    seasonal: bool,
+    round_int: bool = False,
+) -> Optional[Tuple[List[dict], dict]]:
+    fit = _fit_ets(y, seasonal=seasonal)
+    if fit is None:
+        return None
+    preds, std = _ets_predict(fit, horizon_months)
+    weights = np.exp(np.linspace(-1.2, 0.0, len(y)))
+    bounds = _forecast_bounds(y, weights)
+    lower = preds - 1.96 * std * np.sqrt(np.arange(1, horizon_months + 1))
+    upper = preds + 1.96 * std * np.sqrt(np.arange(1, horizon_months + 1))
+    forecasts = _build_forecast_rows(
+        periods, preds, horizon_months, period_col, add_period_fn,
+        lower=lower, upper=upper, bounds=bounds, round_int=round_int,
+    )
+    resid = np.asarray(getattr(fit, 'resid', y), dtype=float)
+    mape_train = _mape(y, y - resid + np.mean(y)) if len(resid) == len(y) else None
+    return forecasts, {
+        'method': 'ets',
+        'r2': None,
+        'mape': mape_train,
+        'confidence': _confidence_from_metrics(mape_train, len(y)),
+        'reason': (
+            f'مدل Holt-Winters ({"با فصلی‌سازی ۱۲ ماهه" if seasonal and len(y) >= MIN_SEASONAL_POINTS else "بدون فصل"}) '
+            f'روی {len(y)} ماه داده.'
+        ),
+        'floor': round(bounds['floor'], 0),
+    }
+
+
+def _forecast_prophet(
+    periods: List[str],
+    y: np.ndarray,
+    horizon_months: int,
+    period_col: str,
+    add_period_fn,
+    round_int: bool = False,
+) -> Optional[Tuple[List[dict], dict]]:
+    fitted = _fit_prophet(periods, y)
+    if fitted is None:
+        return None
+    model, ds = fitted
+    preds, lower, upper = _prophet_predict(model, ds, horizon_months)
+    weights = np.exp(np.linspace(-1.2, 0.0, len(y)))
+    bounds = _forecast_bounds(y, weights)
+    forecasts = _build_forecast_rows(
+        periods, preds, horizon_months, period_col, add_period_fn,
+        lower=lower, upper=upper, bounds=bounds, round_int=round_int,
+    )
+    return forecasts, {
+        'method': 'prophet',
+        'r2': None,
+        'mape': None,
+        'confidence': _confidence_from_metrics(None, len(y)),
+        'reason': f'مدل Prophet روی {len(y)} ماه — بازه اطمینان ۸۰٪.',
+        'floor': round(bounds['floor'], 0),
+    }
+
+
+def _backtest_method(
+    method: str,
+    periods: List[str],
+    y: np.ndarray,
+    period_col: str,
+    add_period_fn,
+    seasonal: bool = False,
+) -> float:
+    n = len(y)
+    holdout = min(BACKTEST_HOLDOUT, max(1, n // 4))
+    if n <= holdout + MIN_POINTS_MONTHLY:
+        return float('inf')
+    train_p, train_y = periods[:-holdout], y[:-holdout]
+    test_y = y[-holdout:]
+
+    try:
+        if method == 'ets':
+            fit = _fit_ets(train_y, seasonal=seasonal and len(train_y) >= MIN_SEASONAL_POINTS)
+            if fit is None:
+                return float('inf')
+            preds, _ = _ets_predict(fit, holdout)
+        elif method == 'prophet':
+            fitted = _fit_prophet(train_p, train_y)
+            if fitted is None:
+                return float('inf')
+            model, ds = fitted
+            preds, _, _ = _prophet_predict(model, ds, holdout)
+        elif method == 'weighted_trend':
+            fc, _ = _forecast_weighted_trend(train_p, train_y, holdout, period_col, add_period_fn)
+            preds = np.array([f['value'] for f in fc], dtype=float)
+        else:
+            return float('inf')
+        return _mape(test_y, preds[:holdout])
+    except Exception:
+        return float('inf')
+
+
+def _select_best_forecaster(
+    periods: List[str],
+    y: np.ndarray,
+    period_col: str,
+    add_period_fn,
+) -> Tuple[str, bool]:
+    """Return (method_name, use_seasonal)."""
+    n = len(y)
+    if n < MIN_ETS_POINTS:
+        return 'weighted_trend', False
+
+    candidates: List[Tuple[str, bool]] = [('weighted_trend', False)]
+    if ExponentialSmoothing is not None:
+        candidates.append(('ets', False))
+        if n >= MIN_SEASONAL_POINTS:
+            candidates.append(('ets', True))
+    if Prophet is not None and n >= MIN_PROPHET_POINTS:
+        candidates.append(('prophet', False))
+
+    scores = []
+    for method, seasonal in candidates:
+        mape = _backtest_method(method, periods, y, period_col, add_period_fn, seasonal=seasonal)
+        scores.append((mape, method, seasonal))
+    scores.sort(key=lambda x: x[0])
+    best_mape, best_method, best_seasonal = scores[0]
+    if best_mape == float('inf'):
+        return 'weighted_trend', False
+    return best_method, best_seasonal
+
+
 def _forecast_series(
     monthly: pd.DataFrame,
     value_col: str,
@@ -371,115 +720,96 @@ def _forecast_series(
     add_period_fn=None,
 ) -> Tuple[List[dict], dict]:
     """
-    Forecast using weighted trend on real calendar periods.
-    Missing months (e.g. no February) are skipped — only months with sales count.
-    No year-over-year seasonality; recent months weigh more.
+    Auto-select forecaster via backtest MAPE (ETS / Prophet / weighted trend).
+    Only months with sales are used; gaps are not zero-filled.
     """
     if add_period_fn is None:
         add_period_fn = _add_months
-    meta = {
+
+    base_meta = {
         'method': 'mean',
         'confidence': 'low',
         'r2': None,
+        'mape': None,
         'points': 0,
         'months_used': [],
         'gaps_ignored': True,
+        'candidates_tested': [],
     }
 
     if monthly.empty or value_col not in monthly.columns:
-        return [], meta
+        return [], base_meta
 
     series = monthly.groupby(period_col, as_index=False)[value_col].sum().sort_values(period_col)
     periods = series[period_col].astype(str).tolist()
-    meta['points'] = len(series)
-    meta['months_used'] = periods
-
     y = series[value_col].astype(float).values
     n = len(y)
-    if n == 0:
-        return [], meta
+    base_meta['points'] = n
+    base_meta['months_used'] = periods
 
-    weights = np.exp(np.linspace(-1.2, 0.0, n))
-    last_period = periods[-1]
-    last_index = _period_to_index(last_period, period_col)
-    last_val = float(y[-1])
-    recent_avg = _weighted_recent_mean(y, weights, last_n=3)
+    if n == 0:
+        return [], base_meta
+
+    round_int = value_col in ('orders',) or 'order' in value_col.lower()
 
     if n < MIN_POINTS_MONTHLY:
-        avg = _weighted_recent_mean(y, weights, last_n=n)
-        forecasts = [
-            {
-                'month': _advance_period(last_period, i, period_col, add_period_fn),
-                'value': round(avg, 0),
-                'type': 'forecast',
-            }
-            for i in range(1, horizon_months + 1)
-        ]
-        meta['reason'] = (
-            f'فقط {n} ماه داده موجود است؛ پیش‌بینی از میانگین وزن‌دار همان ماه‌ها '
-            f'({_fmt_jalali_periods(periods, period_col)}) بدون نیاز به ماه‌های خالی.'
+        fc, meta = _forecast_weighted_trend(
+            periods, y, horizon_months, period_col, add_period_fn, round_int=round_int,
         )
-        meta['floor'] = round(avg * 0.85, 0)
-        return forecasts, meta
+        base_meta.update(meta)
+        return fc, base_meta
 
-    X = np.array([_period_to_index(p, period_col) for p in periods], dtype=float).reshape(-1, 1)
-    model = LinearRegression()
-    model.fit(X, y, sample_weight=weights)
-    r2 = float(model.score(X, y, sample_weight=weights)) if n > 1 else 0.0
-    meta.update({
-        'method': 'weighted_trend',
-        'r2': round(r2, 3),
-        'confidence': 'high' if r2 >= 0.6 and n >= 4 else ('medium' if r2 >= 0.3 else 'low'),
-    })
+    method, seasonal = _select_best_forecaster(periods, y, period_col, add_period_fn)
+    backtest_mape = _backtest_method(method, periods, y, period_col, add_period_fn, seasonal=seasonal)
 
-    decay_used = False
-    floor_used = False
-    bounds = _forecast_bounds(y, weights)
-    forecasts = []
-    prev_pred = bounds['last_val']
-
-    for step in range(1, horizon_months + 1):
-        future_index = last_index + step
-        trend_raw = float(model.predict(np.array([[future_index]], dtype=float))[0])
-        # Blend trend with recent weighted average — robust when months are sparse/gappy
-        blend = (0.55 * trend_raw + 0.45 * bounds['recent_avg']) if n >= 3 else trend_raw
-        if blend < 0:
-            pred = max(bounds['last_val'] * (0.94 ** step), bounds['recent_avg'] * 0.65)
-            decay_used = True
-        else:
-            pred = blend
-
-        # Cap month-over-month drop (max ~12% decline per forecast month)
-        pred = max(pred, prev_pred * 0.88)
-        prev_pred = pred
-
-        if pred < bounds['floor']:
-            pred = bounds['floor']
-            floor_used = True
-        pred = min(pred, bounds['ceiling'])
-        pred = max(0.0, pred)
-
-        forecasts.append({
-            'month': _advance_period(last_period, step, period_col, add_period_fn),
-            'value': round(pred, 0),
-            'type': 'forecast',
-        })
-
-    trend = 'صعودی' if model.coef_[0] > 0 else ('نزولی' if model.coef_[0] < 0 else 'ثابت')
-    meta['reason'] = (
-        f'روند {trend} از {n} ماه دارای داده ({_fmt_jalali_periods(periods[-4:], period_col)}) '
-        f'با وزن بیشتر برای ماه‌های اخیر؛ ماه‌های بدون فروش در محاسبه لحاظ نشده‌اند (R²={r2:.2f}).'
-    )
-    meta['floor'] = round(bounds['floor'], 0)
-    meta['recent_avg'] = round(bounds['recent_avg'], 0)
-    if floor_used:
-        meta['reason'] += (
-            f' حداقل پیش‌بینی هر ماه حدود {bounds["floor"]:,.0f} ریال است '
-            f'(بر اساس کم‌فروش‌ترین ماه‌های موجود و میانگین اخیر).'
+    result = None
+    if method == 'ets':
+        result = _forecast_ets(
+            periods, y, horizon_months, period_col, add_period_fn, seasonal, round_int=round_int,
         )
-    if decay_used:
-        meta['reason'] += ' برای مقادیر منفی رگرسیون، افت تدریجی اعمال شد.'
-    return forecasts, meta
+    elif method == 'prophet':
+        result = _forecast_prophet(
+            periods, y, horizon_months, period_col, add_period_fn, round_int=round_int,
+        )
+
+    if result is None:
+        fc, meta = _forecast_weighted_trend(
+            periods, y, horizon_months, period_col, add_period_fn, round_int=round_int,
+        )
+        method = meta.get('method', 'weighted_trend')
+    else:
+        fc, meta = result
+
+    meta = {**base_meta, **meta}
+    meta['method'] = method
+    meta['mape'] = round(backtest_mape, 1) if backtest_mape != float('inf') else None
+    meta['confidence'] = _confidence_from_metrics(meta.get('mape'), n, meta.get('r2'))
+    meta['selection'] = f'انتخاب خودکار: {_method_label(method)}'
+    if meta.get('mape') is not None:
+        meta['reason'] = (meta.get('reason') or '') + f' (Backtest MAPE={meta["mape"]:.1f}٪).'
+    meta['candidates_tested'] = [
+        m for m in ('weighted_trend', 'ets', 'prophet')
+        if m == 'weighted_trend'
+        or (m == 'ets' and ExponentialSmoothing is not None)
+        or (m == 'prophet' and Prophet is not None)
+    ]
+    return fc, meta
+
+
+def _model_library_info(rev_meta: dict) -> Tuple[List[str], dict]:
+    libs = ['pandas', 'numpy', 'scikit-learn']
+    details = {
+        'pandas': 'تجمیع و گروه‌بندی فروش ماهانه',
+        'numpy': 'محاسبات عددی سری زمانی',
+        'scikit-learn': 'رگرسیون خطی وزن‌دار (fallback)',
+    }
+    if ExponentialSmoothing is not None:
+        libs.append('statsmodels')
+        details['statsmodels'] = 'Holt-Winters exponential smoothing (ETS)'
+    if Prophet is not None:
+        libs.append('prophet')
+        details['prophet'] = 'Prophet — روند و فصلی‌سازی'
+    return libs, details
 
 
 def _merge_chart_series(
@@ -503,14 +833,20 @@ def _merge_chart_series(
         })
     for f in revenue_forecast:
         p = f['month']
-        combined.append({
+        ord_val = int(round(next((o['value'] for o in orders_forecast if o['month'] == p), 0)))
+        row = {
             'period': p,
             'label_jalali': label_fn(p),
             'label_short': short_label_fn(p),
             'revenue': f['value'],
-            'orders': int(round(next((o['value'] for o in orders_forecast if o['month'] == p), 0))),
+            'orders': ord_val,
             'type': 'forecast',
-        })
+        }
+        if f.get('lower') is not None:
+            row['revenue_lower'] = f['lower']
+        if f.get('upper') is not None:
+            row['revenue_upper'] = f['upper']
+        combined.append(row)
     return combined
 
 
@@ -709,6 +1045,8 @@ def predict_sales(payload: Any, horizon: str = '3months') -> dict:
     next_orders = int(round(orders_forecast[0]['value'])) if orders_forecast else 0
     next_revenue = revenue_forecast[0]['value'] if revenue_forecast else 0
 
+    libs, lib_details = _model_library_info(rev_meta)
+
     return {
         'success': True,
         'summary': (
@@ -754,12 +1092,8 @@ def predict_sales(payload: Any, horizon: str = '3months') -> dict:
         'model': {
             'revenue': rev_meta,
             'orders': ord_meta,
-            'libraries': ['pandas', 'numpy', 'scikit-learn'],
-            'library_details': {
-                'pandas': 'تجمیع و گروه‌بندی فروش ماهانه',
-                'numpy': 'محاسبات عددی سری زمانی',
-                'scikit-learn': 'رگرسیون خطی برای پیش‌بینی روند',
-            },
+            'libraries': libs,
+            'library_details': lib_details,
             'method_revenue': rev_meta.get('method'),
             'method_orders': ord_meta.get('method'),
             'method_label': _method_label(rev_meta.get('method')),
@@ -767,6 +1101,7 @@ def predict_sales(payload: Any, horizon: str = '3months') -> dict:
                 rev_meta.get('method'),
                 rev_meta.get('r2'),
                 len(rev_meta.get('months_used') or []),
+                rev_meta.get('mape'),
             ),
         },
     }

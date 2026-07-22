@@ -30,6 +30,8 @@ function normalizeChartRows(rows) {
     labelJalali: str(row.label_jalali),
     labelShort: str(row.label_short),
     revenue: num(row.revenue),
+    revenueLower: row.revenue_lower == null ? null : num(row.revenue_lower),
+    revenueUpper: row.revenue_upper == null ? null : num(row.revenue_upper),
     orders: num(row.orders),
     type: row.type === 'forecast' ? 'forecast' : 'history',
   }))
@@ -49,9 +51,11 @@ function normalizeModel(model) {
       method: str(revenue.method),
       confidence: str(revenue.confidence, 'low'),
       r2: revenue.r2 == null ? null : num(revenue.r2),
+      mape: revenue.mape == null ? null : num(revenue.mape),
       monthsUsed: list(revenue.months_used),
       reason: str(revenue.reason),
       floor: revenue.floor == null ? null : num(revenue.floor),
+      selection: str(revenue.selection),
     },
   }
 }

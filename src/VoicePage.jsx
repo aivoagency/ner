@@ -259,9 +259,12 @@ export default function VoicePage() {
     isPaused ||
     isDlError ||
     (!model?.ready && (progress?.downloaded > 0 || model?.cached_bytes > 0))
-  const dlDownloaded = progress?.downloaded || model?.cached_bytes || 0
+  const dlDownloaded = Math.min(
+    progress?.downloaded || model?.cached_bytes || 0,
+    progress?.total || model?.expected_bytes || Infinity,
+  )
   const dlTotal = progress?.total || model?.expected_bytes || 0
-  const percent = dlTotal > 0 ? Math.min(100, (dlDownloaded * 100) / dlTotal) : 0
+  const percent = model?.percent ?? (dlTotal > 0 ? Math.min(100, (dlDownloaded * 100) / dlTotal) : 0)
   const canDownload = model?.can_download ?? (!model?.ready && !isDownloading && !isPausing)
   const canPause = model?.can_pause ?? isDownloading
   const canResume = model?.can_resume ?? (

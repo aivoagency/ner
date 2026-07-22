@@ -31,7 +31,7 @@ _DOWNLOAD_STALL_SECONDS = 90
 
 # Default: Whisper large-v3 — full model, best multilingual/Persian accuracy (~3 GB).
 # Not the 1.5 GB large-v3-turbo shortcut.
-DEFAULT_MODEL_SIZE = 'large-v3'
+DEFAULT_MODEL_SIZE = os.environ.get('WHISPER_MODEL_SIZE', 'large-v3')
 
 MODEL_DISPLAY_NAMES = {
     'large-v3': 'large-v3',
@@ -81,8 +81,8 @@ MODEL_EXPECTED_BYTES = {
     'base': 145 * 1024 * 1024,
     'small': 465 * 1024 * 1024,
     'medium': 1536 * 1024 * 1024,
-    'large-v3': 3 * 1024 * 1024 * 1024,
-    'large': 3 * 1024 * 1024 * 1024,
+    'large-v3': 3094 * 1024 * 1024,
+    'large': 3094 * 1024 * 1024,
     'distil-large-v3': 1600 * 1024 * 1024,
     'distil-large-v3.5': 1600 * 1024 * 1024,
     'large-v3-turbo': 1620 * 1024 * 1024,
@@ -251,16 +251,30 @@ def _cache_dir(model_size: str) -> Path:
 
 
 def _cache_downloaded_bytes(model_size: str) -> int:
-    """Sum unique on-disk bytes for this model (blobs, .incomplete, snapshots)."""
+    """Sum on-disk bytes for this model cache (no double-counting symlinks or duplicate incompletes)."""
     root = _cache_dir(model_size)
     if not root.is_dir():
         return 0
 
-    total = 0
+    complete_total = 0
+    incomplete_best: Dict[str, int] = {}
     seen: set[str] = set()
+
     for p in root.rglob('*'):
         if not p.is_file():
             continue
+        name = p.name
+        try:
+            size = p.stat().st_size
+        except OSError:
+            continue
+
+        if name.endswith('.incomplete'):
+            # HF may leave multiple partial files for the same blob — count largest only.
+            base = name.rsplit('.', 2)[0] if name.count('.') >= 2 else name
+            incomplete_best[base] = max(incomplete_best.get(base, 0), size)
+            continue
+
         try:
             real = str(p.resolve())
         except OSError:
@@ -268,11 +282,36 @@ def _cache_downloaded_bytes(model_size: str) -> int:
         if real in seen:
             continue
         seen.add(real)
-        try:
-            total += p.stat().st_size
-        except OSError:
+        complete_total += size
+
+    return complete_total + sum(incomplete_best.values())
+
+
+def _cleanup_stale_incomplete_files(model_size: str) -> int:
+    """Remove smaller duplicate .incomplete blobs; return bytes freed."""
+    root = _cache_dir(model_size)
+    if not root.is_dir():
+        return 0
+
+    groups: Dict[str, list] = {}
+    for p in root.rglob('*.incomplete'):
+        if not p.is_file():
             continue
-    return total
+        base = p.name.rsplit('.', 2)[0] if p.name.count('.') >= 2 else p.name
+        groups.setdefault(base, []).append(p)
+
+    freed = 0
+    for paths in groups.values():
+        if len(paths) < 2:
+            continue
+        paths.sort(key=lambda x: x.stat().st_size, reverse=True)
+        for stale in paths[1:]:
+            try:
+                freed += stale.stat().st_size
+                stale.unlink()
+            except OSError:
+                pass
+    return freed
 
 
 def _progress_percent(downloaded: int, total: int) -> float:
@@ -316,17 +355,33 @@ def _disk_space_error(model_size: str) -> Optional[str]:
     expected = int(MODEL_EXPECTED_BYTES.get(model_size) or 0)
     if expected <= 0:
         return None
+
     cached = _cache_downloaded_bytes(model_size)
-    need = max(0, expected - cached)
-    # leave ~200MB headroom for OS / incomplete temp files
-    need_with_margin = need + 200 * 1024 * 1024
     free = _disk_free_bytes(_cache_dir(model_size))
+    min_free = 300 * 1024 * 1024  # headroom for HF finalize / temp files
+
+    if free < min_free:
+        free_gb = free / (1024 ** 3)
+        if cached >= expected * 0.85 and not is_model_ready(model_size):
+            return (
+                f'دانلود تقریباً کامل است ({cached / (1024 ** 3):.1f} GB از '
+                f'{expected / (1024 ** 3):.1f} GB) ولی فقط {free_gb:.1f} GB فضای آزاد دارید. '
+                f'حداقل ~{min_free / (1024 ** 3):.1f} GB آزاد کنید تا فایل مدل نهایی شود.'
+            )
+        return (
+            f'فضای دیسک کافی نیست — فقط {free_gb:.1f} GB آزاد است. '
+            f'حداقل ~{min_free / (1024 ** 3):.1f} GB آزاد کنید و دوباره «ادامه» یا «دانلود» را بزنید.'
+        )
+
+    remaining = max(0, expected - cached)
+    need_with_margin = remaining + min_free
     if free >= need_with_margin:
         return None
+
     free_gb = free / (1024 ** 3)
     need_gb = need_with_margin / (1024 ** 3)
     return (
-        f'فضای دیسک کافی نیست. حدود {need_gb:.1f} GB لازم است '
+        f'برای ادامه دانلود حدود {need_gb:.1f} GB لازم است '
         f'ولی فقط {free_gb:.1f} GB آزاد است. '
         f'فضا آزاد کنید و دوباره «ادامه» یا «دانلود» را بزنید.'
     )
@@ -430,6 +485,8 @@ def get_model_status(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]:
     total = int(prog.get('total') or expected or 0)
     if expected > 0:
         total = expected
+    # Never show >100% — incomplete duplicates used to inflate cached size.
+    downloaded = min(downloaded, total) if total > 0 else downloaded
     percent = _progress_percent(downloaded, total)
     message = _sanitize_download_message(message, model_size, phase)
 
@@ -636,11 +693,13 @@ def _run_download(model_size: str, generation: int) -> None:
     global _download_proc, _download_generation
 
     expected = int(MODEL_EXPECTED_BYTES.get(model_size) or 0)
+    _cleanup_stale_incomplete_files(model_size)
     disk_err = _disk_space_error(model_size)
     if disk_err:
+        cached = _cache_downloaded_bytes(model_size)
         _set_progress(
             phase='error',
-            downloaded=_cache_downloaded_bytes(model_size),
+            downloaded=min(cached, expected) if expected else cached,
             total=expected,
             message=disk_err,
         )
@@ -849,9 +908,10 @@ def start_model_download(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]
     disk_err = _disk_space_error(model_size)
     if disk_err:
         expected = int(MODEL_EXPECTED_BYTES.get(model_size) or 0)
+        cached = _cache_downloaded_bytes(model_size)
         _set_progress(
             phase='error',
-            downloaded=_cache_downloaded_bytes(model_size),
+            downloaded=min(cached, expected) if expected else cached,
             total=expected,
             message=disk_err,
         )
@@ -859,6 +919,7 @@ def start_model_download(model_size: str = DEFAULT_MODEL_SIZE) -> Dict[str, Any]
 
     with _download_lock:
         _kill_orphan_download_procs()
+        _cleanup_stale_incomplete_files(model_size)
 
         # Active download already running (not pausing)
         if (_thread_alive() or _proc_alive()) and not _download_stop.is_set():

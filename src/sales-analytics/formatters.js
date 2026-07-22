@@ -50,9 +50,13 @@ export function formatInsightText(text) {
 export function methodLabel(model) {
   if (!model) return 'نامشخص'
   if (model.method_label) return model.method_label
-  const key = model.method_revenue
+  if (model.methodLabel) return model.methodLabel
+  const key = model.method_revenue || model.methodRevenue
   if (key === 'weighted_trend') return 'روند وزن‌دار ماه‌های اخیر'
+  if (key === 'ets') return 'Holt-Winters / ETS (statsmodels)'
+  if (key === 'prophet') return 'Prophet (Meta)'
   if (key === 'linear_regression') return 'رگرسیون خطی (scikit-learn)'
   if (key === 'mean') return 'میانگین ماهانه'
+  if (key === 'auto') return 'انتخاب خودکار (Backtest MAPE)'
   return 'پیش‌بینی آماری'
 }

@@ -12,6 +12,7 @@ export default function SalesMonthlyTable({ rows }) {
             <tr>
               <th>ماه (شمسی)</th>
               <th>فروش (ریال)</th>
+              <th>بازه پیش‌بینی</th>
               <th>سفارش</th>
               <th>نوع</th>
             </tr>
@@ -26,6 +27,11 @@ export default function SalesMonthlyTable({ rows }) {
                 >
                   <td>{formatPeriodLabel(row, 'monthly')}</td>
                   <td>{fmtCurrency(row.revenue)}</td>
+                  <td>
+                    {row.type === 'forecast' && row.revenueLower != null && row.revenueUpper != null
+                      ? `${fmtNum(row.revenueLower)} – ${fmtNum(row.revenueUpper)}`
+                      : '—'}
+                  </td>
                   <td>{fmtNum(row.orders)}</td>
                   <td>{row.type === 'forecast' ? 'پیش‌بینی' : 'محقق‌شده'}</td>
                 </tr>

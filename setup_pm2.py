@@ -105,7 +105,7 @@ def main() -> None:
 
         print('\n=== Python deps ===')
         run(ssh, f'test -x {APP_DIR}/venv/bin/pip || python3 -m venv {APP_DIR}/venv', check=False)
-        run(ssh, f'{APP_DIR}/venv/bin/pip install -r {APP_DIR}/requirements-server.txt -q')
+        run(ssh, f'{APP_DIR}/venv/bin/pip install --index-url https://pypi.org/simple -r {APP_DIR}/requirements-server.txt -q')
 
         print('\n=== PM2 install ===')
         run(ssh, 'npm install -g pm2@5 --silent', check=False)

@@ -17,6 +17,7 @@ module.exports = {
       max_memory_restart: '600M',
       env: {
         NODE_ENV: 'production',
+        WHISPER_MODEL_SIZE: 'medium',
       },
     },
   ],
